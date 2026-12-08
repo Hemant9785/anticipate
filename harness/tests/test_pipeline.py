@@ -39,3 +39,29 @@ def test_pipeline_end_to_end_with_confirmation(tmp_path):
     assert store.list("reminders")["items"][0]["text"]=="Call Mom"
     assert mem.writes
     assert any(e.get("type")=="final" for e in events)
+
+
+def test_plain_approve_without_args_still_runs_the_tool(tmp_path):
+    """The server returns args=None when the user just clicks Approve; the planned args must be used."""
+    store=PhoneStore(tmp_path/"phone.db")
+    with store._conn() as c:c.execute("DELETE FROM items")
+    async def emit(e):pass
+    async def confirm(card):return {"decision":"approve","args":None}
+    pipe=AgentPipeline(FakeLLM(),store,lambda:{"model":"fake","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False},memory=FakeMemory(),web_search=lambda **k:{"ok":True,"results":[]})
+    asyncio.run(pipe.run("Remind me to call Mom tomorrow",emit=emit,request_confirmation=confirm))
+    assert store.list("reminders")["items"][0]["text"]=="Call Mom"
+
+
+def test_empty_plan_is_answered_directly_not_with_a_canned_failure(tmp_path):
+    class NoToolLLM(FakeLLM):
+        def chat_json(self,messages,**kwargs):
+            prompt=" ".join(m["content"] for m in messages)
+            if "Plan only" in prompt or "question" in prompt and "tools" in prompt:return {"steps":[]}
+            return super().chat_json(messages,**kwargs)
+        def chat(self,messages,**kwargs):return "15% of 2,400 is 360."
+    store=PhoneStore(tmp_path/"phone.db")
+    async def emit(e):pass
+    async def confirm(card):return {"decision":"approve","args":None}
+    pipe=AgentPipeline(NoToolLLM(),store,lambda:{"model":"fake","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False},memory=FakeMemory(),web_search=lambda **k:{"ok":True,"results":[]})
+    result=asyncio.run(pipe.run("What's 15% of 2,400?",emit=emit,request_confirmation=confirm))
+    assert result["answer"]=="15% of 2,400 is 360."

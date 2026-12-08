@@ -28,7 +28,7 @@ class TopicMonitor:
 
 
 class Gate:
-    LIVE_SOURCE_NOTE = "Phone apps (calendar, messages, notes, alarms, reminders) and the web are live sources that are not stored in memory; questions about their current contents or recent events are not answerable from memory."
+    LIVE_SOURCE_NOTE = "Phone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
     def __init__(self,llm=None,planning_agent=None): self.llm=llm; self.planning_agent=planning_agent
     def run(self, query, memories, now, history=""):
         fresh=[]

@@ -176,7 +176,7 @@ class AgentPipeline:
                 trace.append({"stage":"ActionGate","input":gate_input,"output":gate_output,"ms":0,"llm_calls":0}); await publish({"type":"trace","trace":trace[-1]})
                 if decision.get("decision")!="approve":
                     results.append({"step":step["id"],"tool":step["tool"],"ok":False,"error":"User rejected action"}); break
-                approved=dict(prepared); approved["args"]=decision.get("args",prepared["args"])
+                approved=dict(prepared); approved["args"]=decision.get("args") or prepared["args"]
                 before=time.perf_counter(); result=executor.run_step(approved,outputs,prepared=True)
                 # Public tools can echo private inputs; preserve taint for later steps.
                 if egress: result.update(private=True,data_class="private")
@@ -194,8 +194,11 @@ class AgentPipeline:
             answer=trace_stage(trace,"Assistant",{"query":query,"results":results},lambda:self.llm.chat([{"role":"user","content":final_prompt}]),self.llm)
             answer+=inline_suffix
         else:
-            answer="I couldn't create a tool plan for that request. Please try rephrasing it."
-            trace.append({"stage":"Assistant","input":{"query":query,"results":results},"output":answer,"ms":0,"llm_calls":0})
+            # No tool is needed (arithmetic, small talk, a statement): answer directly from profile + memory.
+            try: plain_profile=self.memory.get_user_profile().to_prompt_text() if self.memory else "Asha in Bengaluru"
+            except Exception: plain_profile="Asha in Bengaluru"
+            plain_prompt=Prompts.ASSISTANT.format(user_profile=plain_profile,relevant_memories=str(gate.get("memory_context",""))[:3000] or "None",user_query=query)+"\nPhone time: "+phone_clock.iso()
+            answer=trace_stage(trace,"Assistant",{"query":query,"results":results},lambda:self.llm.chat([{"role":"user","content":plain_prompt}]),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
         write_input={"facts":observed.get("facts",[]),"results":results,"query":query}
         written=trace_stage(trace,"MemoryWriter",write_input,lambda:self._write_memory(query,answer,observed,results,topic),self.llm)
