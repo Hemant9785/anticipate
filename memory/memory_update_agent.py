@@ -131,6 +131,7 @@ class MemoryUpdateAgent:
         topic = data.get("topic", "")
         source_url = data.get("source_url", "")
         title = data.get("title", "")
+        metadata = data.get("metadata", {}) if isinstance(data.get("metadata", {}), dict) else {}
 
         if not content:
             return MemoryUpdateResult(
@@ -141,7 +142,20 @@ class MemoryUpdateAgent:
 
         # 1. Hash 快速去重
         content_hash = self._compute_hash(content)
+        idempotency_key = metadata.get("idempotency_key")
+        if idempotency_key:
+            try:
+                found = self._vector_store._knowledge.get(where={"idempotency_key": idempotency_key}, include=["documents", "metadatas"])
+                if found.get("ids"):
+                    doc_id=found["ids"][0]
+                    self._vector_store.update(doc_id, summary if summary else content[:2000], {**(found.get("metadatas",[{}])[0] or {}), **metadata, "topic":topic,"source_url":source_url,"title":title}, "knowledge")
+                    self._knowledge_index.update_record(doc_id=doc_id,content_hash=content_hash,summary_preview=(summary if summary else content)[:200],source_url=source_url)
+                    return MemoryUpdateResult(success=True,action=UpdateAction.REPLACED,affected_ids=[doc_id],message="Idempotent knowledge refreshed")
+            except Exception:
+                pass
         if self._knowledge_index.exists_by_hash(content_hash):
+            # A repeated volatile observation is a refresh: retain the original
+            # document id while updating its expiry and source metadata.
             return MemoryUpdateResult(
                 success=True,
                 action=UpdateAction.SKIPPED,
@@ -179,6 +193,7 @@ class MemoryUpdateAgent:
                     new_source_url=source_url,
                     new_title=title,
                     content_hash=content_hash,
+                    metadata=metadata,
                 )
             elif decision == "merge":
                 # 合并内容
@@ -196,6 +211,7 @@ class MemoryUpdateAgent:
                     new_title=title or existing_doc.get("metadata", {}).get("title", ""),
                     content_hash=self._compute_hash(merged_content),
                     is_merge=True,
+                    metadata=metadata,
                 )
 
         # 4. 无重复，直接添加
@@ -206,6 +222,7 @@ class MemoryUpdateAgent:
             source_url=source_url,
             title=title,
             content_hash=content_hash,
+            metadata=metadata,
         )
 
     def _add_conversation(self, request: MemoryUpdateRequest) -> MemoryUpdateResult:
@@ -432,6 +449,7 @@ class MemoryUpdateAgent:
         source_url: str,
         title: str,
         content_hash: str,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> MemoryUpdateResult:
         """执行添加操作"""
         doc_id = str(uuid.uuid4())
@@ -446,6 +464,7 @@ class MemoryUpdateAgent:
                 "title": title,
                 "source_type": "web_search",
                 "full_content": content[:10000] if len(content) > 2000 else "",
+                **(metadata or {}),
             },
         )
 
@@ -477,6 +496,7 @@ class MemoryUpdateAgent:
         new_title: str,
         content_hash: str,
         is_merge: bool = False,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> MemoryUpdateResult:
         """执行替换操作"""
         existing_id = existing_doc.get("id")
@@ -492,6 +512,7 @@ class MemoryUpdateAgent:
                     "title": new_title,
                     "source_type": "merged" if is_merge else "web_search",
                     "full_content": new_content[:10000] if len(new_content) > 2000 else "",
+                    **(metadata or {}),
                 },
                 collection="knowledge",
             )
@@ -522,6 +543,7 @@ class MemoryUpdateAgent:
                 source_url=new_source_url,
                 title=new_title,
                 content_hash=content_hash,
+                metadata=metadata,
             )
 
     def _llm_decide_duplicate(

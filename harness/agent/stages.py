@@ -1,0 +1,148 @@
+"""Pipeline stages kept small and independently testable."""
+import json
+import re
+import time
+from datetime import datetime
+
+from core.prompts import Prompts
+from .registry import REGISTRY
+from .prompts_p2 import TOOL_PLANNER, OBSERVER
+
+
+def trace_stage(trace, stage, input_data, fn, llm=None):
+    before = getattr(llm, "calls", 0) if llm else 0
+    start = time.perf_counter()
+    output = fn()
+    trace.append({"stage":stage,"input":input_data,"output":output,"ms":round((time.perf_counter()-start)*1000,2),"llm_calls":getattr(llm,"calls",0)-before if llm else 0})
+    return output
+
+
+class TopicMonitor:
+    def __init__(self,llm): self.llm=llm
+    def run(self, query, current_topic="General", history="", topics=None, now=""):
+        try:
+            prompt=Prompts.TOPIC_MONITOR.format(current_topic=current_topic,conversation_history=history[-1000:],existing_topics=", ".join(topics or []),new_message=query)+"\nPhone time: "+now
+            return self.llm.chat_json([{"role":"user","content":prompt}])
+        except Exception:
+            return {"is_same_topic":True,"is_returning_topic":False,"new_topic":current_topic or query[:48],"reason":"Topic check fallback"}
+
+
+class Gate:
+    LIVE_SOURCE_NOTE = "Phone apps (calendar, messages, notes, alarms, reminders) and the web are live sources that are not stored in memory; questions about their current contents or recent events are not answerable from memory."
+    def __init__(self,llm=None,planning_agent=None): self.llm=llm; self.planning_agent=planning_agent
+    def run(self, query, memories, now, history=""):
+        fresh=[]
+        for m in memories or []:
+            if not isinstance(m,dict): continue
+            meta=m.get("metadata",{}) if isinstance(m.get("metadata",{}),dict) else {}
+            expiry=meta.get("expires_at")
+            if expiry:
+                try:
+                    if datetime.fromisoformat(expiry) < datetime.fromisoformat(now): continue
+                except Exception: continue
+            if meta.get("tier") in {"pointer","procedure"} or str(m.get("id"," ")).startswith("staged_"): continue
+            fresh.append(m)
+        pieces=[]
+        for m in fresh:
+            value=m.get("content") or m.get("summary") or m.get("profile")
+            if not value and m.get("facts"): value=json.dumps(m.get("facts"),ensure_ascii=False)
+            if value: pieces.append(str(value))
+        memory_content="\n".join(pieces) or "There is no relevant information in memory."
+        if history:  # the original reactive path also has the running conversation available to planning
+            memory_content=memory_content+"\nRecent conversation (this chat):\n"+str(history)[-1500:]
+        memory_content=(memory_content+"\n"+self.LIVE_SOURCE_NOTE).strip()
+        try:
+            agent=self.planning_agent
+            if agent is None:
+                from agents.planning_agent import PlanningAgent
+                from core.config import Config
+                from harness.agent.pipeline import _MemoryLLM
+                class MemoryView:
+                    def format_context_for_query(self,_query): return memory_content
+                agent=PlanningAgent(Config().agents.planning,_MemoryLLM(self.llm),MemoryView())
+            verdict=agent.run(query)
+            sufficient=verdict.get("memory_sufficient") is True
+            return {**verdict,"answerable":sufficient,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content}
+        except Exception as exc:
+            return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+str(exc)[:300],"error":str(exc)[:300],"fresh_memories":fresh,"memory_content":memory_content}
+
+
+class ToolPlanner:
+    def __init__(self,llm): self.llm=llm
+    def run(self,query,memories,now,hints=None,reason=""):
+        catalog=[{k:v for k,v in x.items() if k!="parameters"} | {"params":x["parameters"]} for x in REGISTRY.values()]
+        prompt=json.dumps({"now":now,"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False)[:3000],"tools":catalog},ensure_ascii=False)
+        try: result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
+        except Exception: result={"steps":[]}
+        steps=result.get("steps",[]) if isinstance(result,dict) else []
+        valid=[]; seen_ids=set()
+        for step in steps[:5]:
+            if isinstance(step,dict) and step.get("tool") in REGISTRY and isinstance(step.get("args",{}),dict):
+                sid=step.get("id") if isinstance(step.get("id"),str) else ""
+                if not sid or sid in seen_ids: sid="s%d"%(len(valid)+1)
+                seen_ids.add(sid)
+                deps=step.get("depends_on",[])
+                if not isinstance(deps,list) or not all(isinstance(x,str) for x in deps): deps=[]
+                valid.append({"id":sid,"tool":step["tool"],"args":step.get("args",{}),"depends_on":deps})
+        return {"steps":valid}
+
+
+class ActionGate:
+    def __init__(self,auto_approve=False): self.auto_approve=auto_approve
+    def classify(self,tool):
+        kind=REGISTRY.get(tool,{}).get("kind")
+        return {"kind":kind,"requires_confirmation":kind=="outward" or (kind=="write_self" and not self.auto_approve)}
+    async def approve(self,step,request_confirmation,egress=None):
+        cls=self.classify(step["tool"])
+        if cls["requires_confirmation"] or egress:
+            card={"tool":step["tool"],"args":step["args"],"kind":"egress" if egress else cls["kind"]}
+            if egress: card["egress"]=egress
+            return await request_confirmation(card)
+        return {"decision":"approve","args":step["args"]}
+
+
+def substitute_refs(value, outputs):
+    if isinstance(value,dict): return {k:substitute_refs(v,outputs) for k,v in value.items()}
+    if isinstance(value,list): return [substitute_refs(v,outputs) for v in value]
+    if isinstance(value,str):
+        def repl(match):
+            root=outputs.get(match.group(1),{})
+            for key in match.group(2).split("."):
+                if isinstance(root,dict): root=root.get(key)
+                elif isinstance(root,list) and key.isdigit() and int(key)<len(root): root=root[int(key)]
+                else: root=None
+            return "" if root is None else (json.dumps(root,ensure_ascii=False) if isinstance(root,(dict,list)) else str(root))
+        return re.sub(r"\{\{(s\w+)\.([\w.]+)\}\}",repl,value)
+    return value
+
+
+def order_steps(steps):
+    """Stable topological order; leave cyclic/unknown dependencies for executor errors."""
+    remaining=list(steps); ordered=[]
+    while remaining:
+        ready=[s for s in remaining if all(dep in {x.get("id") for x in ordered} for dep in s.get("depends_on",[]))]
+        if not ready:
+            ordered.extend(remaining); break
+        for step in ready:
+            ordered.append(step); remaining.remove(step)
+    return ordered
+
+
+class Executor:
+    def __init__(self,tools): self.tools=tools
+    def run_step(self,step,outputs,prepared=False):
+        args=step["args"] if prepared else substitute_refs(step["args"],outputs)
+        for attempt in range(2):
+            result=self.tools[step["tool"]](**args)
+            label=REGISTRY.get(step["tool"],{}).get("data_class","public")
+            result={**result,"data_class":label,"private":label=="private"}
+            if result.get("ok"): return result
+        return result
+
+
+class Observer:
+    def __init__(self,llm): self.llm=llm
+    def run(self,query,results,now=""):
+        text=json.dumps({"now":now,"question":query,"results":json.dumps(results,ensure_ascii=False)[:6000]},ensure_ascii=False)
+        try: return self.llm.chat_json([{"role":"system","content":OBSERVER},{"role":"user","content":text}])
+        except Exception: return {"facts":[]}

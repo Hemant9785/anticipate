@@ -35,3 +35,43 @@ experiments/MemBench/results/
 **/.DS_Store
 .vscode/
 .idea/
+
+# ---- Harness (phone assistant) local runtime state ----
+harness/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+chroma/
+chroma_db/
+.chroma/
+
+# Logs and server output
+*.log
+*.err
+
+# Coverage / test tooling
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Local AI tooling and scratch
+.codex/
+.cursor/
+.aider*
+scratch/
+tmp/
+*.tmp
+
+# Node (if UI tooling is ever added)
+node_modules/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Windows
+Thumbs.db
+desktop.ini

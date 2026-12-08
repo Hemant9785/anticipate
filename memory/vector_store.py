@@ -25,7 +25,7 @@ class VectorStore:
     支持知识库、对话记录、用户偏好三种类型的向量存储。
     """
 
-    def __init__(self, user_id: str, storage_config: StorageConfig):
+    def __init__(self, user_id: str, storage_config: StorageConfig, embedding_function=None):
         """
         初始化向量存储。
 
@@ -44,19 +44,23 @@ class VectorStore:
         )
 
         # 创建/获取集合
+        collection_options = {"embedding_function": embedding_function} if embedding_function else {}
         self._knowledge = self.client.get_or_create_collection(
             name="knowledge",
             metadata={"description": "知识库存储"},
+            **collection_options,
         )
 
         self._conversations = self.client.get_or_create_collection(
             name="conversations",
             metadata={"description": "对话记录存储"},
+            **collection_options,
         )
 
         self._preferences = self.client.get_or_create_collection(
             name="preferences",
             metadata={"description": "用户偏好存储"},
+            **collection_options,
         )
 
     # ==================== 查询方法 ====================

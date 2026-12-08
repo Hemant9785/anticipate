@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProAct · Phone</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">P</span><strong>ProAct</strong><span class="sub">phone harness</span></div>
+  <div class="clockbar" role="group" aria-label="Phone clock">
+    <span id="phone-time" class="phone-time">Loading time…</span>
+    <button data-advance="hours:1" title="Advance the phone clock by one hour">+1h</button>
+    <button data-advance="days:1" title="Advance the phone clock by one day">+1d</button>
+    <input id="clock-set" type="datetime-local" aria-label="Set phone time">
+    <button id="set-clock">Set</button>
+    <button id="real-clock">Real time</button>
+  </div>
+  <div class="modelstat">
+    <i id="status-dot" title="Ollama status"></i><span id="model-name">Ollama</span><span id="status-message"></span>
+    <div class="seg" id="idle-mode" role="group" aria-label="Idle-time prediction mode" title="Manual: idle prediction only runs when you press Run idle now. Auto: it runs by itself after you have been idle.">
+      <span class="seg-label">Idle</span><button data-mode="manual" aria-pressed="true">Manual</button><button data-mode="auto" aria-pressed="false">Auto</button>
+    </div>
+    <button id="idle-run-now" class="quiet" title="Run one idle-time prediction cycle now (uses the GPU for about a minute)">Run idle now</button>
+    <button id="fresh-start" class="danger" title="Wipe memory, chat, open loops, proposals, idle state and notifications; reset the clock; re-seed the phone">Fresh start</button>
+    <button id="retry-ollama" class="quiet">Retry</button>
+    <button id="bell" class="quiet" aria-label="Notifications">Notifications <span id="unread" class="badge">0</span></button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="chat-pane" aria-label="Assistant chat">
+    <div class="chat-head">
+      <div><h1>Assistant</h1><p>Asha’s phone · Bengaluru</p></div>
+      <div class="head-actions">
+        <button id="clear-chat" class="quiet" title="Delete the saved chat history">Clear</button>
+        <button id="new-chat" class="quiet" title="Start a fresh conversation">New chat</button>
+      </div>
+    </div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <div id="trace-drawer" class="trace-drawer hidden"></div>
+    <form id="chat-form" class="composer">
+      <textarea id="chat-input" rows="2" placeholder="Ask about your day, notes, or anything else…  (Enter to send, Shift+Enter for a new line)"></textarea>
+      <button class="primary" id="chat-send">Send</button>
+    </form>
+    <div class="fineprint">Actions that affect your phone or another person ask first. <span id="idle-countdown"></span></div>
+  </section>
+
+  <section class="phone-pane" aria-label="Phone">
+    <nav id="tabs" class="tabs" role="tablist" aria-label="Phone apps">
+      <div class="tab-group apps">
+        <button role="tab" class="active" data-tab="messages"><span class="ico" aria-hidden="true">&#128172;</span>Messages</button>
+        <button role="tab" data-tab="calendar"><span class="ico" aria-hidden="true">&#128197;</span>Calendar</button>
+        <button role="tab" data-tab="notes"><span class="ico" aria-hidden="true">&#128221;</span>Notes</button>
+        <button role="tab" data-tab="alarms"><span class="ico" aria-hidden="true">&#9200;</span>Alarms</button>
+        <button role="tab" data-tab="reminders"><span class="ico" aria-hidden="true">&#9989;</span>Reminders</button>
+      </div>
+      <span class="tab-sep" aria-hidden="true"></span>
+      <div class="tab-group agent">
+        <button role="tab" data-tab="open-loops">Open loops</button>
+        <button role="tab" data-tab="proposed">Proposed <span id="proposed-count" class="badge hidden">0</span></button>
+        <button role="tab" data-tab="idle">Idle-time</button>
+        <button role="tab" data-tab="memory">Memory</button>
+        <button role="tab" data-tab="settings">Settings</button>
+      </div>
+    </nav>
+    <div id="panel" class="panel" role="tabpanel"></div>
+  </section>
+</main>
+
+<div id="tray" class="notification-tray hidden"></div>
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+<dialog id="dlg" class="dlg"></dialog>
+<script src="/ui/app.js" charset="utf-8"></script>
+</body>
+</html>

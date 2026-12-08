@@ -40,7 +40,7 @@ class MemorySystem:
     4. 管理当前会话状态
     """
 
-    def __init__(self, user_id: str, config: Config, llm_client: Optional[Any] = None):
+    def __init__(self, user_id: str, config: Config, llm_client: Optional[Any] = None, embedding_function=None):
         """
         初始化记忆系统。
 
@@ -53,7 +53,7 @@ class MemorySystem:
         self.config = config
 
         # 初始化存储层
-        self._vector_store = VectorStore(user_id, config.storage)
+        self._vector_store = VectorStore(user_id, config.storage, embedding_function=embedding_function)
         self._knowledge_index = KnowledgeIndex(user_id, config.storage)
         self._profile_store = ProfileStore(user_id, config.storage)
         self._fact_store = FactStore(user_id, config.storage)
@@ -110,24 +110,40 @@ class MemorySystem:
         Returns:
             匹配的知识条目列表
         """
-        results = self._vector_store.search_knowledge(query, n_results * 2)
-
-        # 过滤掉非活跃状态的记录
         items = []
-        for r in results:
-            doc_id = r.get("id")
-            if doc_id:
-                index_record = self._knowledge_index.get_by_id(doc_id)
-                if index_record and index_record.get("status") == KnowledgeStatus.ACTIVE.value:
-                    items.append(self._result_to_knowledge_item(r, index_record))
-            else:
-                # 兼容旧数据
-                items.append(self._result_to_knowledge_item(r, {}))
-
-            if len(items) >= n_results:
-                break
-
+        for result in self.search_active_knowledge(query, n_results):
+            record = self._knowledge_index.get_by_id(result["id"]) if result.get("id") else {}
+            items.append(self._result_to_knowledge_item(result, record or {}))
         return items
+
+    def search_active_knowledge(self, query: str, n_results: int = 5) -> List[Dict[str, Any]]:
+        """Raw hits filtered by the SQLite ACTIVE index and retrieval visibility.
+
+        The harness supplies _retrieval_clock so original formatted context and raw
+        metadata hits use the same mock time. Other callers use the current time.
+        """
+        clock = getattr(self, "_retrieval_clock", lambda: datetime.now().astimezone())
+        now = clock()
+        hits = []
+        for result in self._vector_store.search_knowledge(query, n_results * 2):
+            ident = result.get("id")
+            if ident:
+                record = self._knowledge_index.get_by_id(ident)
+                if not record or record.get("status") != KnowledgeStatus.ACTIVE.value:
+                    continue
+            meta = result.get("metadata") or {}
+            if str(ident or "").startswith("staged_") or meta.get("tier") in {"staged", "pointer", "procedure"}:
+                continue
+            if meta.get("expires_at"):
+                try:
+                    expiry = datetime.fromisoformat(meta["expires_at"])
+                    if expiry.tzinfo is None: expiry = expiry.replace(tzinfo=now.tzinfo)
+                    if expiry < now: continue
+                except (ValueError, TypeError):
+                    continue
+            hits.append(result)
+            if len(hits) >= n_results: break
+        return hits
 
     def search_conversations(
         self,
@@ -993,7 +1009,29 @@ class MemorySystem:
         Returns:
             添加的事实数量
         """
-        return self._fact_store.add_facts_from_extraction(facts_data, source_topic)
+        # Merge name variants such as "Goa" and "Goa trip" into one entity.
+        # Exact normalization remains owned by FactStore; this adds a narrow
+        # token-subset check before handing each fact to the original writer.
+        count = 0
+        for item in facts_data:
+            if not isinstance(item, dict):
+                continue
+            entity = str(item.get("entity", "")).strip()
+            if not entity:
+                continue
+            words = set(self._fact_store._normalize_entity_name(entity).split())
+            target = entity
+            if words:
+                for existing in self._fact_store.get_all_facts():
+                    existing_words = set(self._fact_store._normalize_entity_name(existing.entity).split())
+                    same_type = str(getattr(existing, "entity_type", "")) == str(item.get("entity_type", ""))
+                    if existing_words and (words == existing_words or ((words <= existing_words or existing_words <= words) and same_type)):
+                        target = existing.entity
+                        break
+            merged = dict(item)
+            merged["entity"] = target
+            count += self._fact_store.add_facts_from_extraction([merged], source_topic)
+        return count
 
     def get_all_facts(self) -> List[UserFact]:
         """
