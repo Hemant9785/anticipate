@@ -6,4 +6,4 @@ openai>=1.0.0
 python-dotenv>=1.0.0
 ddgs>=9.0.0
 duckduckgo-search>=4.0.0
-pytest>=7.0.0
+pytest>=7.0.0,<9

@@ -83,7 +83,7 @@ button.spin::after{content:"";display:inline-block;width:11px;height:11px;margin
 @keyframes rot{to{transform:rotate(360deg)}}
 
 /* phone tabs */
-.tabs{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:10px 16px;background:#fafbfc;scrollbar-width:thin}
+.tabs{display:flex;align-items:center;gap:4px 6px;flex-wrap:nowrap;overflow-x:auto;border-bottom:1px solid var(--line);padding:10px 16px;background:#fafbfc;scrollbar-width:thin}
 .tab-group{display:flex;gap:4px}
 .tab-sep{display:none}
 .tabs button{border:0;background:transparent;color:var(--ink2);padding:7px 11px;border-radius:9px;white-space:nowrap;font-size:13px;font-weight:550;display:flex;align-items:center;gap:7px}

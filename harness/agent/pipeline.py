@@ -158,7 +158,9 @@ class AgentPipeline:
                     results.append({"step":step["id"],"ok":False,"error":"Required dependency failed"}); dependency_failed=True; break
             if dependency_failed: break
             else:
-                prepared=dict(step); prepared["args"]=substitute_refs(step["args"],outputs)
+                prepared=dict(step); missing=[]; prepared["args"]=substitute_refs(step["args"],outputs,missing)
+                if missing:
+                    results.append({"step":step["id"],"tool":step["tool"],"ok":False,"error":"Could not resolve reference(s) "+", ".join(missing)+" from earlier steps"}); break
                 egress=check_egress(step["tool"],step["args"],prepared["args"],outputs,REGISTRY)
                 gate_input={"tool":prepared["tool"],"args":prepared["args"],"classification":action_gate.classify(prepared["tool"])}
                 if egress: gate_input["egress"]=egress

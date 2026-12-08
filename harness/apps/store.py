@@ -195,7 +195,7 @@ def make_tools(store, web_search=None):
 
     def messages_send(to, body):
         _ok_required(to=to, body=body)
-        return store.create("messages", dict(contact=to, body=body, direction="outgoing", timestamp=phone_clock.iso()))
+        return store.create("messages", dict(contact=to, body=body, direction="outgoing", source="agent", timestamp=phone_clock.iso()))
 
     def messages_get(contact=None, start_date=None, end_date=None, keyword=None, direction=None):
         for value in (start_date, end_date):

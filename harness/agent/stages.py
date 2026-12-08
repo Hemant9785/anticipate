@@ -101,17 +101,35 @@ class ActionGate:
         return {"decision":"approve","args":step["args"]}
 
 
-def substitute_refs(value, outputs):
-    if isinstance(value,dict): return {k:substitute_refs(v,outputs) for k,v in value.items()}
-    if isinstance(value,list): return [substitute_refs(v,outputs) for v in value]
+def _find_leaf(node,key):
+    """First value stored under `key` anywhere inside a tool result (breadth first)."""
+    queue=[node]
+    while queue:
+        cur=queue.pop(0)
+        if isinstance(cur,dict):
+            if key in cur and cur[key] not in (None,""): return cur[key]
+            queue.extend(cur.values())
+        elif isinstance(cur,list): queue.extend(cur)
+    return None
+
+
+def substitute_refs(value, outputs, unresolved=None):
+    """Replace {{sN.path}} with the referenced output. Exact path first, then the last path
+    segment searched inside the output; anything still missing is appended to `unresolved`."""
+    if isinstance(value,dict): return {k:substitute_refs(v,outputs,unresolved) for k,v in value.items()}
+    if isinstance(value,list): return [substitute_refs(v,outputs,unresolved) for v in value]
     if isinstance(value,str):
         def repl(match):
-            root=outputs.get(match.group(1),{})
+            base=outputs.get(match.group(1),{}); root=base
             for key in match.group(2).split("."):
                 if isinstance(root,dict): root=root.get(key)
                 elif isinstance(root,list) and key.isdigit() and int(key)<len(root): root=root[int(key)]
                 else: root=None
-            return "" if root is None else (json.dumps(root,ensure_ascii=False) if isinstance(root,(dict,list)) else str(root))
+            if root in (None,""): root=_find_leaf(base,match.group(2).split(".")[-1])
+            if root in (None,""):
+                if unresolved is not None: unresolved.append(match.group(0))
+                return ""
+            return json.dumps(root,ensure_ascii=False) if isinstance(root,(dict,list)) else str(root)
         return re.sub(r"\{\{(s\w+)\.([\w.]+)\}\}",repl,value)
     return value
 

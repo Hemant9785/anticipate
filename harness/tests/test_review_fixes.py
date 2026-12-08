@@ -416,3 +416,11 @@ def test_new_prompts_use_system_instructions_and_user_data():
         assert [m["role"] for m in messages]==["system","user"]
         assert "Return JSON" in messages[0]["content"]
         assert isinstance(json.loads(messages[1]["content"]),dict)
+
+
+def test_refs_resolve_leaf_inside_nested_output_and_report_missing():
+    from harness.agent.stages import substitute_refs
+    outputs={"s1":{"ok":True,"items":[{"title":"Salary","body":"offer 38 lakh"}]}}
+    missing=[]
+    assert substitute_refs({"query":"{{s1.body}}"},outputs,missing)=={"query":"offer 38 lakh"} and not missing
+    assert substitute_refs({"query":"{{s1.nothing_here}}"},outputs,missing)=={"query":""} and missing==["{{s1.nothing_here}}"]

@@ -51,6 +51,7 @@ if (-not $ollama) {
 
 Write-Host "== 4/4 Self-check" -ForegroundColor Cyan
 & $venvPython -m pytest harness/tests -q
+if ($LASTEXITCODE -ne 0) { Write-Warning "Self-check tests did not pass (exit $LASTEXITCODE). The harness may still run; see the output above." } else { Write-Host "Self-check passed." -ForegroundColor Green }
 Write-Host ""
 Write-Host "Setup finished. Start the harness with:  powershell -ExecutionPolicy Bypass -File .\run_harness.ps1" -ForegroundColor Green
 Write-Host "Then open http://127.0.0.1:8800 . If you used a different model, pick it in Settings > Ollama model." -ForegroundColor Green

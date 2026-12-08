@@ -292,7 +292,7 @@ function drawMessages(p, items) {
 }
 
 function bubbleHtml(x, contact) {
-  const out = x.direction === 'outgoing', fromAgent = out && x.source !== 'asha_ui';
+  const out = x.direction === 'outgoing', fromAgent = out && x.source === 'agent';
   const sys = (state.sys[x.id] || []).map(s => `<div class="sysline ${s.kind || ''}">${esc(s.text)}${s.goto ? `<button data-act="goto" data-tab="${s.goto}">View</button>` : ''}</div>`).join('');
   return `<div class="bubble-row ${out ? 'out' : 'in'}" data-id="${esc(x.id)}"><div class="bubble">${esc(x.body)}</div><div class="bubble-meta"><span>${esc(fmtDateTime(x.timestamp))}</span>${out ? `<span>· ${fromAgent ? 'Assistant' : 'Asha'}</span>` : ''}${fromAgent ? `<button data-act="quick-reply" title="Answer as ${esc(contact)}">Reply as ${esc(contact)}</button>` : ''}<button class="more" data-act="bubble-menu" data-id="${esc(x.id)}" aria-haspopup="menu" aria-label="Message options">&#8943;</button></div></div>${sys}`;
 }
