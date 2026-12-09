@@ -52,7 +52,8 @@ def test_second_read_fires_and_resets_even_in_a_short_span(state):
     fired = state.observe([0.99, 0.01], "calendar", True, "Check today's schedule")
     assert fired == {"cluster_id": ident, "capability_id": "calendar", "count": 2}
     assert clusters(state)[0]["count"] == 0
-    assert clusters(state)[0]["created_at"] == phone_clock.iso()
+    from datetime import datetime  # tolerance: two clock reads can straddle a second boundary
+    assert abs((phone_clock.now() - datetime.fromisoformat(clusters(state)[0]["created_at"])).total_seconds()) < 5
     assert state.observe([1, 0], "calendar", True, "What is on now?") is None
     assert state.observe([1, 0], "calendar", True, "Check again")["count"] == 2
     assert clusters(state)[0]["examples"] == ["Check today's schedule", "What is on now?", "Check again"]

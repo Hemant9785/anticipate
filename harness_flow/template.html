@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harness flow explorer</title>
+  <style><!--__CSS__--></style>
+</head>
+<body>
+<div id="appShell">
+  <a class="skip-link" href="#mainContent">Skip to explorer</a>
+  <header>
+    <div class="view-switch" role="group" aria-label="Choose view">
+      <button type="button" id="diagramButton" aria-pressed="true">Diagram view</button>
+      <button type="button" id="exampleButton" aria-pressed="false">Example view</button>
+    </div>
+    <div class="heading"><h1 id="pageTitle">Harness flow explorer</h1><p id="pageIntro"></p></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Flow and display controls">
+      <h2>Flows <span>(combine freely)</span></h2><div id="flows"></div>
+      <h2>Quick views</h2><div class="presets" id="presets"></div>
+      <h2>Find a stage</h2>
+      <label for="search">Search nodes, prompts &amp; rules</label>
+      <input id="search" type="search" placeholder="Search verbatim text..." autocomplete="off">
+      <h2>Display</h2>
+      <label class="opt"><input type="checkbox" id="hardcodedOnly"> Show hardcoded only</label>
+      <label class="opt"><input type="checkbox" id="animateArrows" checked> Animate arrows</label>
+      <label class="opt"><input type="checkbox" id="showLabels" checked> Show arrow labels</label>
+      <label class="opt"><input type="checkbox" id="showStoreEdges"> Show store reads/writes (dense)</label>
+      <p class="stat" id="filterStatus" role="status"></p>
+      <h2>Legend</h2>
+      <div class="legend">
+        <div><span class="chip origin-original">original</span> Reused as is</div>
+        <div><span class="chip origin-adapted">adapted</span> Harness input / output</div>
+        <div><span class="chip origin-new">new</span> Harness only</div>
+        <div><span class="chip llm-chip">LLM</span> Model calls</div>
+        <div><span class="chip hardcoded-chip">H</span> Hardcoded rules; opens Rules</div>
+        <div><span class="outline-key"></span> Dashed: never calls an LLM</div>
+        <div><span class="store-key"></span> Memory / database / cache</div>
+      </div>
+      <details class="inventory"><summary>Node index <span id="nodeCount"></span></summary><div id="nodeIndex"></div></details>
+      <details class="inventory"><summary>Settings</summary><div id="settingsIndex"></div></details>
+    </aside>
+    <main id="mainContent" tabindex="-1">
+      <section id="exampleControls" class="example-controls panel" aria-label="Example playback" hidden>
+        <div class="scenario-row"><label for="scenarioSelect">Scenario</label><select id="scenarioSelect"></select></div>
+        <p id="scenarioDescription" class="muted"></p>
+        <div class="playback">
+          <button type="button" id="playButton" aria-pressed="false">Play</button>
+          <button type="button" id="prevButton">Prev</button>
+          <button type="button" id="nextButton">Next</button>
+          <button type="button" id="restartButton">Restart</button>
+          <label for="speedSelect">Speed</label>
+          <select id="speedSelect"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
+          <input id="stepScrub" type="range" min="0" max="0" value="0" aria-label="Choose example step">
+          <span id="stepCount" class="step-count"></span>
+        </div>
+      </section>
+      <div class="workspace" id="workspace">
+        <div class="graph-column">
+          <p class="graph-help" id="graphHelp">Hover or focus a card for a summary. Open it for prompts and rules. Scroll the diagram to explore every lane.</p>
+          <div id="graphScroll" class="graph-scroll" tabindex="0" role="region" aria-label="Scrollable harness flow diagram" aria-describedby="graphHelp">
+            <div id="graphScene" class="graph-scene">
+              <div id="laneLayer"></div>
+              <svg id="edgeLayer" class="edge-layer" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Flow connections"></svg>
+              <div id="nodeLayer"></div>
+              <svg id="tokenLayer" class="token-layer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+            </div>
+          </div>
+          <p id="emptyGraph" class="panel" hidden>No stages are available in this dataset.</p>
+          <section id="stepCaption" class="step-caption panel" aria-live="polite" aria-atomic="true" hidden>
+            <div id="stepKicker" class="kicker"></div><h2 id="stepTitle"></h2>
+            <p id="stepPlain"></p><p id="stepToken" class="muted"></p>
+            <div class="step-meta"><strong id="llmCounter"></strong><span id="hardcodedNote" class="hardcoded-note" hidden></span></div>
+            <div class="io-grid"><section><h3>Goes in</h3><pre id="stepInput"></pre></section><section><h3>Comes out</h3><pre id="stepOutput"></pre></section></div>
+            <p class="muted">Open any active card for this step's I/O and substituted prompts.</p>
+          </section>
+        </div>
+        <aside id="memoryPanel" class="memory-panel panel" aria-label="Live sample memory" hidden>
+          <h2>Sample memory</h2><p class="muted">Rebuilt from the initial state and changes through the selected step.</p>
+          <div id="memoryBody" aria-live="polite" aria-atomic="true"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <footer>Verbatim prompts and hardcoded rules show their source locations. Example values come from the selected scenario. Everything runs offline.</footer>
+</div>
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<div id="modal" class="modal" hidden>
+  <section class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalSubtitle" tabindex="-1">
+    <div class="modal-head"><div><h2 id="modalTitle"></h2><p id="modalSubtitle"></p></div><button type="button" id="closeModal" aria-label="Close details dialog">Close &times;</button></div>
+    <div id="modalTabs" class="modal-tabs" role="tablist" aria-label="Node details">
+      <button type="button" id="tab-overview" role="tab" aria-controls="panel-overview" aria-selected="true" tabindex="0">Overview</button>
+      <button type="button" id="tab-prompts" role="tab" aria-controls="panel-prompts" aria-selected="false" tabindex="-1">Prompts</button>
+      <button type="button" id="tab-rules" role="tab" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules (hardcoded)</button>
+      <button type="button" id="tab-io" role="tab" aria-controls="panel-io" aria-selected="false" tabindex="-1">I/O</button>
+      <button type="button" id="tab-source" role="tab" aria-controls="panel-source" aria-selected="false" tabindex="-1">Source</button>
+    </div>
+    <div class="modal-body" id="modalBody">
+      <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0"></section>
+      <section id="panel-prompts" role="tabpanel" aria-labelledby="tab-prompts" tabindex="0" hidden></section>
+      <section id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" tabindex="0" hidden></section>
+      <section id="panel-io" role="tabpanel" aria-labelledby="tab-io" tabindex="0" hidden></section>
+      <section id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" hidden></section>
+    </div>
+    <p class="copy-status" id="copyStatus" role="status" aria-live="polite"></p>
+  </section>
+</div>
+<noscript><p class="panel">Enable JavaScript to explore the embedded flow data.</p></noscript>
+<script>
+const FLOW_DATA = /*__FLOW_DATA__*/null;
+const SCENARIOS = /*__SCENARIOS__*/null;
+<!--__JS__-->
+</script>
+</body>
+</html>

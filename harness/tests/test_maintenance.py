@@ -125,7 +125,9 @@ def test_fresh_start_clears_all_suggestion_state(tmp_path):
     state.note_shown(suggestion)
     state.record_feedback(suggestion, "dislike")
     state.tick()
-    assert state.list_muted()[0]["muted_at"] == phone_clock.iso()
+    from datetime import datetime  # compare with a tolerance: two clock reads can straddle a second boundary
+    muted_at = datetime.fromisoformat(state.list_muted()[0]["muted_at"])
+    assert abs((phone_clock.now() - muted_at).total_seconds()) < 5
 
     out = clear_data(["fresh"], store)
 

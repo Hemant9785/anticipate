@@ -1,0 +1,77 @@
+{
+  "title": "Harness flow explorer / UI sample",
+  "intro": "Four stages, real source references, and one illustrative calendar read. Open any card to inspect its prompts and hardcoded rules.",
+  "lanes": [
+    {"id": "chat", "label": "Chat turn", "order": 0},
+    {"id": "control", "label": "Tool permission checks", "order": 1}
+  ],
+  "flows": [
+    {"id": "chat", "label": "Reactive chat turn", "color": "#2563eb", "desc": "Set the topic, check memory, and answer."},
+    {"id": "tools", "label": "Phone tool path", "color": "#7c3aed", "desc": "Classify a calendar read before executing it."},
+    {"id": "memory", "label": "Memory retrieval", "color": "#0d9488", "desc": "Read the current profile and fresh memories."}
+  ],
+  "presets": [
+    {"id": "all", "label": "Everything", "flows": ["chat", "tools", "memory"]},
+    {"id": "chat", "label": "Chat only", "flows": ["chat"]},
+    {"id": "tools", "label": "Chat + tools", "flows": ["chat", "tools"]},
+    {"id": "clear", "label": "Clear", "flows": []}
+  ],
+  "nodes": [
+    {
+      "id": "tm", "label": "TopicMonitor", "lane": "chat", "order": 0,
+      "origin": "original", "uses_llm": true, "llm_calls": "1 (chat_json)", "runs": "every user message",
+      "flows": ["chat"], "summary": "Decide whether the message continues or changes the current topic.",
+      "details": "Keeps the current topic and retrieves an existing topic when appropriate. The sample begins a calendar conversation.",
+      "prompts": [{
+        "title": "TOPIC_MONITOR", "role": "user", "ref": {"file": "core/prompts.py", "class": "Prompts", "name": "TOPIC_MONITOR"},
+        "variables": [{"name": "current_topic", "from": "Session topic"}, {"name": "conversation_history", "from": "Recent session messages"}, {"name": "existing_topics", "from": "Memory topic names"}, {"name": "new_message", "from": "User message"}],
+        "note": "The harness appends phone time after formatting this original prompt."
+      }],
+      "rules": [],
+      "io": {"input": {"example": {"query": "What's on my calendar today?"}, "explain": "The incoming user message."}, "output": {"example": {"new_topic": "Today's calendar", "is_same_topic": false}, "explain": "Topic decision used by the session."}},
+      "reads": ["sqlite"], "writes": [], "source": [{"file": "harness/agent/stages.py", "symbol": "TopicMonitor"}], "limits": ["Topic names are model judgments."]
+    },
+    {
+      "id": "gate", "label": "Gate (PlanningAgent)", "lane": "chat", "order": 1,
+      "origin": "adapted", "uses_llm": true, "llm_calls": "1 (chat_json)", "runs": "every user message",
+      "flows": ["chat", "tools", "memory"], "summary": "Check whether fresh memory is sufficient or live tools are needed.",
+      "details": "Filters stale memory before calling the original planning prompt. A calendar request requires a live phone source rather than an old memory record.",
+      "prompts": [{"title": "PLANNING", "role": "user", "ref": {"file": "core/prompts.py", "class": "Prompts", "name": "PLANNING"}, "variables": [{"name": "user_query", "from": "Incoming user message"}, {"name": "memory_content", "from": "Fresh memory, recent history, and LIVE_SOURCE_NOTE"}]}],
+      "rules": [
+        {"title": "Live source note", "kind": "constant", "ref": {"file": "harness/agent/stages.py", "class": "Gate", "name": "LIVE_SOURCE_NOTE"}, "explains": "This fixed note tells planning that phone app contents must come from live tools."},
+        {"title": "Surrounding pipeline injection screen", "kind": "regex", "ref": {"file": "harness/agent/pipeline.py", "name": "INJECTION", "as": "regex"}, "explains": "The surrounding pipeline screens untrusted tool text with these English phrases. This is a regex, not a model judgment.", "limits": ["Phrase matching cannot detect every prompt injection."]}
+      ],
+      "io": {"input": {"example": {"query": "What's on my calendar today?", "memories": []}, "explain": "Question and candidate memories."}, "output": {"example": {"memory_sufficient": false, "reason": "Calendar is a live source."}, "explain": "Request a tool path when memory cannot answer."}},
+      "reads": ["sqlite"], "writes": [], "source": [{"file": "harness/agent/stages.py", "symbol": "Gate"}], "limits": ["A model may still misjudge memory sufficiency."]
+    },
+    {
+      "id": "actiongate", "label": "ActionGate", "lane": "control", "order": 0,
+      "origin": "new", "uses_llm": false, "llm_calls": "0", "runs": "before a planned tool action",
+      "flows": ["tools"], "summary": "Require confirmation for outward actions and selected writes.",
+      "details": "Uses the registry's tool kind and the auto-approve setting. Read actions do not require a confirmation card.",
+      "prompts": [],
+      "rules": [{"title": "Tool permission classification", "kind": "heuristic", "ref": {"file": "harness/agent/stages.py", "func": "ActionGate.classify", "lines": "auto"}, "explains": "Outward actions always require confirmation. A write_self action requires it when auto_approve is false."}],
+      "io": {"input": {"example": {"tool": "calendar.list"}, "explain": "A tool chosen by the planner (omitted from this tiny fixture)."}, "output": {"example": {"kind": "read", "requires_confirmation": false}, "explain": "The registry classification controls confirmation."}},
+      "reads": [], "writes": [], "source": [{"file": "harness/agent/stages.py", "symbol": "ActionGate"}], "limits": ["Classification relies on correct tool registry metadata."]
+    },
+    {
+      "id": "assistant", "label": "Assistant", "lane": "chat", "order": 2,
+      "origin": "adapted", "uses_llm": true, "llm_calls": "1 (reply)", "runs": "after planning and any tool results",
+      "flows": ["chat", "tools"], "summary": "Write a concise answer using the profile, context, and live results.",
+      "details": "The original assistant prompt is formatted with the retrieved context. The UI fixture omits planner and executor cards to remain small.",
+      "prompts": [{"title": "ASSISTANT", "role": "user", "ref": {"file": "core/prompts.py", "class": "Prompts", "name": "ASSISTANT"}, "variables": [{"name": "user_profile", "from": "Stored user profile"}, {"name": "relevant_memories", "from": "Gate context plus tool results"}, {"name": "user_query", "from": "Incoming user message"}]}],
+      "rules": [], "reads": ["sqlite"], "writes": [],
+      "source": [{"file": "agents/assistant_agent.py", "symbol": "AssistantAgent"}], "limits": []
+    }
+  ],
+  "stores": [{"id": "sqlite", "label": "phone.db (SQLite)", "desc": "Shared sample profile and memory storage."}],
+  "edges": [
+    {"from": "tm", "to": "gate", "label": "topic + query", "flows": ["chat"], "when": "after topic selection", "carries": "The original question and topic decision."},
+    {"from": "gate", "to": "actiongate", "label": "live source needed", "flows": ["tools"], "when": "memory is insufficient; planner omitted in sample", "carries": "A calendar.list read selected by the omitted planner."},
+    {"from": "actiongate", "to": "assistant", "label": "approved read + result", "flows": ["tools"], "when": "read executed; executor omitted in sample", "carries": "Today's calendar items."},
+    {"from": "gate", "to": "assistant", "label": "memory context", "flows": ["chat"], "when": "memory is sufficient", "carries": "Relevant memories without a tool call."},
+    {"from": "sqlite", "to": "gate", "label": "candidate memories", "flows": ["memory"], "when": "before planning", "carries": "Retrieved memory records with freshness metadata."},
+    {"from": "sqlite", "to": "assistant", "label": "profile", "flows": ["memory"], "when": "before composing the answer", "carries": "The user's saved profile."}
+  ],
+  "settings": [{"key": "auto_approve", "default": false, "meaning": "ActionGate allows write_self tools without confirmation when enabled. Outward actions still require confirmation."}]
+}
