@@ -111,3 +111,27 @@ def test_fresh_start_forgets_recent_turns_used_by_the_predictor(tmp_path):
     clear_data(["fresh"],store,FakeMem(tmp_path))
     with store._conn() as c:
         assert c.execute("SELECT COUNT(*) FROM meta WHERE key='recent_turns'").fetchone()[0]==0
+
+
+def test_fresh_start_clears_all_suggestion_state(tmp_path):
+    from harness.clock import phone_clock
+    from harness.suggest.state import SuggestState, TABLES
+
+    store = make(tmp_path)
+    state = SuggestState(store)
+    suggestion = {"id": "s1", "key": "calendar+cron", "title": "Schedule briefing"}
+    state.observe([1, 0], "calendar", True, "Read my schedule")
+    state.record_usage("calendar")
+    state.note_shown(suggestion)
+    state.record_feedback(suggestion, "dislike")
+    state.tick()
+    assert state.list_muted()[0]["muted_at"] == phone_clock.iso()
+
+    out = clear_data(["fresh"], store)
+
+    assert all(out["cleared"]["agent_state"][table] == 1 for table in TABLES)
+    assert all(count(store, table) == 0 for table in TABLES)
+    assert state.recent_log() == {"suggestions": [], "clusters": [], "feedback": []}
+    assert state.list_muted() == [] and state.familiarity("calendar") == 0.0
+    assert state.allowed("calendar+cron")
+    assert store.list("messages")["items"]

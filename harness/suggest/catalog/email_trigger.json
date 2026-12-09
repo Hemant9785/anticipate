@@ -1,0 +1,38 @@
+{
+  "id": "email_trigger",
+  "name": "Email Trigger",
+  "kind": "suggest_only",
+  "role": "connector",
+  "description": "Watch for an email from a chosen sender or about a topic, then start a relevant follow-up.",
+  "examples": [
+    "Let me know when an email from the airline arrives.",
+    "When I receive an email about a delivery, I want to know.",
+    "I keep checking my inbox for an email from the recruiter.",
+    "If a meeting invitation comes by email, it should go on my calendar.",
+    "An email from my landlord should prompt me to review my tasks.",
+    "When the bank emails me about a statement, flag it for me."
+  ],
+  "cues": [
+    "email from",
+    "email about",
+    "inbox",
+    "when i receive an email",
+    "by email",
+    "emails from",
+    "emails about",
+    "whenever an email",
+    "when an email",
+    "email arrives",
+    "new email",
+    "e-mail",
+    "an email from",
+    "email me when",
+    "emails regarding",
+    "newsletter"
+  ],
+  "read_type": false,
+  "cooldown_messages": 30,
+  "tool_prefixes": [],
+  "title_template": "Follow up with {name}",
+  "reason_template": "{name} could watch for a matching email and help with {primary}."
+}

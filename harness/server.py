@@ -1,6 +1,7 @@
 """FastAPI entry point for the local phone assistant harness."""
 import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -21,11 +22,12 @@ from harness.agent.llm import llm_coordinator
 from harness.agent.loops import rows,put
 from harness.agent.watcher import check_timeouts
 from harness.agent import maintenance
+from harness.suggest.service import SuggestService
 
 BASE=Path(__file__).resolve().parent
 DATA=BASE/"data"; DATA.mkdir(exist_ok=True)
 SETTINGS_PATH=DATA/"settings.json"
-DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":True,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40}
+DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True}
 
 def load_settings():
     try:return {**DEFAULT,**json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))}
@@ -48,6 +50,13 @@ idle=IdlePipeline(llm,store,pipeline,load_settings,lambda n:notifications.append
 from harness.agent import hooks
 hooks.configure(store,llm,lambda n:notifications.append(n),idle,pipeline.memory)
 last_activity=phone_clock.now()
+suggest=None
+logger=logging.getLogger(__name__)
+
+def get_suggest_service():
+    global suggest
+    if suggest is None:suggest=SuggestService(store,load_settings,llm=llm)
+    return suggest
 
 def track_activity():
     global last_activity
@@ -68,6 +77,8 @@ async def idle_worker():
 
 @app.on_event("startup")
 async def start_idle_worker():
+    service=get_suggest_service()
+    asyncio.create_task(service.warm())
     asyncio.create_task(idle_worker())
 
 class ConfirmBody(BaseModel):
@@ -97,6 +108,7 @@ def ollama_status():
 
 @app.put("/api/settings")
 def put_settings(data:dict):
+    if "suggest_enabled" in data and type(data["suggest_enabled"]) is not bool:raise HTTPException(400,"suggest_enabled must be a boolean")
     if "temperature" in data and not 0<=float(data["temperature"])<=2:raise HTTPException(400,"temperature must be between 0 and 2")
     if "num_ctx" in data and int(data["num_ctx"])<512:raise HTTPException(400,"num_ctx must be at least 512")
     for key in ("push_threshold","queue_threshold","evaluator_threshold"):
@@ -211,6 +223,40 @@ def history(session_id):
     with store._conn() as c:row=c.execute("SELECT data FROM sessions WHERE id=?",(session_id,)).fetchone()
     return {"ok":True,"messages":json.loads(row[0]) if row else []}
 
+@app.post("/api/suggestions/{id}/feedback")
+def suggestion_feedback(id:str,data:dict):
+    try:get_suggest_service().feedback(id,data.get("value"),data.get("suggestion"))
+    except ValueError as e:raise HTTPException(400,str(e))
+    return {"ok":True}
+
+@app.get("/api/suggestions/muted")
+def suggestions_muted():return {"ok":True,"items":get_suggest_service().muted()}
+
+@app.delete("/api/suggestions/muted/{key:path}")
+def suggestion_unmute(key:str):
+    get_suggest_service().unmute(key)
+    return {"ok":True}
+
+@app.get("/api/suggestions/log")
+def suggestions_log():return {"ok":True,**get_suggest_service().log()}
+
+async def _run_chat_pipeline(query,session_id,emit,request_confirmation):
+    # Pipeline stages use synchronous LLM clients. Keep them off the server loop
+    # so suggestions, SSE and confirmation requests progress during generation.
+    loop=asyncio.get_running_loop()
+    async def publish(event):
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(emit(event),loop))
+    async def confirm(card):
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(request_confirmation(card),loop))
+    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm)))
+
+async def _settle_suggestion(task):
+    if task is None:return
+    if not task.done():task.cancel()
+    try:await task
+    except asyncio.CancelledError:pass
+    except Exception:logger.exception("Suggestion task failed; chat is unaffected")
+
 @app.post("/api/chat")
 async def chat(data:dict):
     query=str(data.get("message","")).strip();session_id=str(data.get("session_id") or "default")
@@ -230,14 +276,27 @@ async def chat(data:dict):
         finally:pending.pop(confirm_id,None)
     async def work():
         await llm_coordinator.chat_begin()
+        suggestion_task=None;service=None;turn_id=uuid.uuid4().hex
         try:
-            result=await pipeline.run(query,session_id,emit,request_confirmation)
+            try:
+                service=get_suggest_service()
+                suggestion_task=asyncio.create_task(service.on_user_message(query,turn_id,emit))
+            except Exception:logger.exception("Could not start suggestion sidecar")
+            result=await _run_chat_pipeline(query,session_id,emit,request_confirmation)
+            await _settle_suggestion(suggestion_task)
+            if service is not None:
+                try:await service.on_turn_finished(turn_id,result.get("tools_used",[]),emit)
+                except Exception:logger.exception("Suggestion completion failed; chat is unaffected")
             with store._conn() as c:
                 row=c.execute("SELECT data FROM sessions WHERE id=?",(session_id,)).fetchone();items=json.loads(row[0]) if row else []
                 items.extend([{"role":"user","content":query,"timestamp":phone_clock.iso()},{"role":"assistant","content":result["answer"],"timestamp":phone_clock.iso(),"trace":result["trace"]}])
                 c.execute("INSERT OR REPLACE INTO sessions(id,data) VALUES(?,?)",(session_id,json.dumps(items[-200:],ensure_ascii=False)))
         except Exception as e:await queue.put({"type":"error","error":str(e)})
         finally:
+            await _settle_suggestion(suggestion_task)
+            try:
+                if service is not None:service._shown.pop(turn_id,None)
+            except Exception:logger.exception("Could not forget suggestion turn")
             llm_coordinator.chat_end()
             await queue.put({"type":"done"})
     async def stream():
@@ -364,6 +423,7 @@ def data_clear(data:dict):
     try:result=maintenance.clear_data(scopes,store,pipeline.memory,idle)
     except ValueError as e:raise HTTPException(400,str(e))
     sc=set(result["scopes"])
+    if sc&{"agent_state","phone_seed","phone_empty"}:get_suggest_service().clear()
     if sc&{"phone_seed","phone_empty","agent_state"}:
         fired_ids=set();hooks.sync_staging_pointers()
     if "agent_state" in sc or "phone_seed" in sc or "phone_empty" in sc:notifications.clear()
@@ -374,6 +434,7 @@ def data_clear(data:dict):
 def reset():
     global fired_ids,notifications
     store.reset();fired_ids=set();notifications=[]
+    get_suggest_service().clear()
     with store._conn() as c:
         for table in ("idle_queue","prediction_report","idle_delivery","open_loops","proposed_artifacts"):c.execute(f"DELETE FROM {table}")
     idle.interactions=[];idle.deliveries=[];idle.last_trace=[];hooks.sync_staging_pointers();track_activity()

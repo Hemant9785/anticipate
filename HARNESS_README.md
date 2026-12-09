@@ -19,6 +19,21 @@ Run local tests with `python -m pytest harness/tests -q`. An optional short live
 
 The vector store has one minimal optional embedding-function hook so the existing collections can use Ollama `/api/embed`. If the embedding model is not installed or unreachable, Chroma falls back to its default embedding function. Install dependencies from the repository root because the harness imports the existing ProAct packages.
 
+## Capability suggestions
+
+A suggest-only sidecar runs alongside chat. It embeds each message once with the configured `embedding_model`, matches catalog examples, and streams at most one bottom-left chip. It never executes tools. The example index warms in a background thread, builds lazily if needed, and caches at `harness/data/suggest_index.json`. Embedding failures are logged; a slow suggestion task is cancelled when chat finishes so it cannot hold up the reply.
+
+The second similar read/check request can suggest Cron plus its capability; repeated writes do not. Repeat chips take priority over ordinary matches. Explicit tool requests suppress that capability, successful tool usage discounts familiar capabilities, and per-combination cooldowns limit repeats. A chip is withdrawn when the chat successfully uses one of its tool capabilities. Likes shorten cooldowns; dislikes mute the combination until Settings un-mutes it. Dislikes never enter memory. Fresh start, agent-state clearing, phone-data clearing, and `/api/reset` clear suggestion state. Cluster cleanup runs only through the coordinator's background idle lane and cannot create chips.
+
+`suggest_enabled` defaults to `true`; read or update it through `/api/settings`. Suggestion endpoints are:
+
+- `POST /api/suggestions/{id}/feedback` with `{"value":"like"|"dislike","suggestion":{...}}` returns `{"ok":true}`.
+- `GET /api/suggestions/muted` returns `{"ok":true,"items":[...]}`.
+- `DELETE /api/suggestions/muted/{key}` un-mutes a URL-encoded combination key, such as `calendar%2Bcron`.
+- `GET /api/suggestions/log` returns recent suggestions, intent clusters, and feedback for debugging.
+
+To add a capability, add a validated JSON file under `harness/suggest/catalog/` with realistic examples, cues, templates, tool prefixes, read-type flag, and cooldown (see `harness/suggest/SPEC.md`). The catalog hash invalidates the example cache. Limits: matching uses embedding scores and deterministic write detection, so confusable intents can miss or produce false suggestions. Cron and trigger chips describe possibilities; they do not configure automation. Changing the embedding model requires deleting the example cache because its key currently tracks the catalog rather than the model. Run `python harness/scripts/smoke_suggest.py` manually for a 32-line embedding-only accuracy table; it never generates text and always exits successfully. Offline integration tests need no Ollama.
+
 ## Phase 2: idle prediction and follow-up loops
 
 The idle pipeline resumes persisted work first. When capacity remains, Memory Critic and Topic Predictor produce candidates, the rule prefilter validates them, and the evaluator scores and enqueues them. A separate drain claims the highest-score pending item (oldest first for ties), runs read-only prefetch/report generation, scores delivery, and records push/queue/drop. Reports, turns, queue entries, and deliveries are persisted in `harness/data/phone.db`.

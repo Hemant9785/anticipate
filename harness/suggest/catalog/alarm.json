@@ -1,0 +1,30 @@
+{
+  "id": "alarm",
+  "name": "Alarm",
+  "kind": "tool",
+  "role": "primary",
+  "description": "Use a ringing phone alarm to wake up or alert you at a specific time.",
+  "examples": [
+    "I need to wake up at six tomorrow morning.",
+    "Is my alarm switched on for tomorrow?",
+    "I do not want to oversleep and miss my flight.",
+    "What time is my earliest alarm?",
+    "Remind me to get up at seven with a loud alarm.",
+    "A ringing alert at nine would help me leave on time.",
+    "Wake me up at seven."
+  ],
+  "cues": [
+    "alarm",
+    "wake up",
+    "oversleep",
+    "ringing",
+    "get up"
+  ],
+  "read_type": true,
+  "cooldown_messages": 20,
+  "tool_prefixes": [
+    "alarm_"
+  ],
+  "title_template": "Be on time with an {name}",
+  "reason_template": "An {name} can ring at the time you need to act."
+}

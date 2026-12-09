@@ -5,7 +5,8 @@ rewritten) so no file under the running Chroma client is deleted.
 """
 
 SCOPES = ("phone_seed", "phone_empty", "memory", "chat", "agent_state", "all", "fresh")
-AGENT_STATE_TABLES = ("idle_queue", "prediction_report", "idle_delivery", "open_loops", "proposed_artifacts")
+AGENT_STATE_TABLES = ("idle_queue", "prediction_report", "idle_delivery", "open_loops", "proposed_artifacts",
+                      "suggest_clusters", "suggest_usage", "suggest_feedback", "suggest_keys", "suggest_log", "suggest_meta")
 
 
 def clear_memory(memory):
@@ -49,7 +50,8 @@ def clear_agent_state(store, idle=None):
     removed = {}
     with store._conn() as c:
         for table in AGENT_STATE_TABLES:
-            removed[table] = c.execute(f"DELETE FROM {table}").rowcount
+            if _has_table(c, table):  # suggestion tables only exist once the suggester has run
+                removed[table] = c.execute(f"DELETE FROM {table}").rowcount
         # recent chat turns kept for the idle Predictor live in meta, and must not survive a reset
         if _has_table(c, "meta"):
             removed["recent_turns"] = c.execute("DELETE FROM meta WHERE key='recent_turns'").rowcount

@@ -12,6 +12,7 @@ const state = {
   busy: false, renderSeq: 0, phoneOffset: 0,
   thread: null, mode: 'contact', drafts: {}, sys: {}, pendingMsgs: {}, read: JSON.parse(localStorage.proactRead || '{}'),
   mem: null, lastClock: 0,
+  suggestion: null, suggestionTimer: null, suggestionPending: false, mutedSeq: 0,
 };
 
 function esc(s = '') { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -47,6 +48,102 @@ const jsonView = (obj, label = 'JSON') => `<details class="json-view"><summary>$
 const chip = (t, kind = '') => `<span class="chip ${kind}">${esc(t)}</span>`;
 const initial = s => esc((s || '?').trim()[0]?.toUpperCase() || '?');
 const sameSig = (key, val) => { const s = JSON.stringify(val); if (state.sig[key] === s) return true; state.sig[key] = s; return false; };
+
+/* Suggestions are independent of chat: no tool execution or approval flow. */
+const CAPABILITY_NAMES = { notes: 'Notes', calendar: 'Calendar', messages: 'Messages', alarm: 'Alarm', reminders: 'Reminders', collage: 'Collage', photo_organizer: 'Photo organizer', health_analyzer: 'Health analyzer', cron: 'Cron', email_trigger: 'Email trigger', message_trigger: 'Message trigger' };
+const capabilityName = id => CAPABILITY_NAMES[id] || String(id).replace(/_/g, ' ');
+
+function positionSuggestion() {
+  const box = $('#capability-suggestion'); if (!box || box.classList.contains('hidden')) return;
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop || 0, height = viewport?.height || innerHeight;
+  const edge = top + height, width = viewport?.width || innerWidth;
+  const pane = $('.chat-pane')?.getBoundingClientRect();
+  const left = (viewport?.offsetLeft || 0) + 12;
+  const chipWidth = Math.max(0, Math.min(360, width - 24, (pane?.width || width) - 24));
+  let lowerEdge = edge - 18;
+  // Lift above the composer, including when the stacked mobile page is scrolled.
+  const composer = $('#chat-form')?.getBoundingClientRect();
+  if (composer && composer.bottom > top && composer.top < edge) lowerEdge = Math.min(lowerEdge, composer.top - 12);
+  const toasts = $('#toasts');
+  const notice = toasts?.getBoundingClientRect();
+  if (toasts?.childElementCount && notice && notice.left < left + chipWidth && notice.right > left) lowerEdge = Math.min(lowerEdge, notice.top - 12);
+  const available = lowerEdge - top - 12;
+  box.style.left = left + 'px'; box.style.width = chipWidth + 'px';
+  box.style.bottom = Math.max(18, innerHeight - lowerEdge) + 'px';
+  box.style.maxHeight = Math.max(0, available) + 'px';
+  // There may be no free space while scrolling past the composer or opening a keyboard.
+  box.classList.toggle('suggestion-obscured', available < 80);
+}
+
+function clearSuggestion(id) {
+  if (id !== undefined && state.suggestion?.id !== id) return;
+  clearTimeout(state.suggestionTimer); state.suggestionTimer = null;
+  state.suggestion = null; state.suggestionPending = false;
+  const box = $('#capability-suggestion'); if (!box) return;
+  const hadFocus = box.contains(document.activeElement);
+  box.classList.add('hidden'); box.classList.remove('suggestion-obscured'); box.innerHTML = '';
+  if (hadFocus) $('#chat-input')?.focus({ preventScroll: true });
+}
+
+function showSuggestion(suggestion) {
+  if (!suggestion || typeof suggestion.id !== 'string' || !suggestion.id || typeof suggestion.title !== 'string') return;
+  clearSuggestion();
+  const box = $('#capability-suggestion'); if (!box) return;
+  state.suggestion = { ...suggestion };
+  const names = Array.isArray(suggestion.capabilities) ? suggestion.capabilities.filter(id => typeof id === 'string') : [];
+  box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><h3>${esc(suggestion.title)}</h3><p>${esc(suggestion.reason)}</p><div class="suggestion-tags">${names.map(id => chip(capabilityName(id))).join('')}</div><div class="suggestion-actions"><button type="button" class="btn" data-suggestion-feedback="like" aria-label="Like suggestion"><span aria-hidden="true">&#128077;</span> Like</button><button type="button" class="btn" data-suggestion-feedback="dislike" aria-label="Dislike and mute this suggestion"><span aria-hidden="true">&#128078;</span> Dislike</button></div>`;
+  box.classList.remove('hidden'); positionSuggestion();
+}
+
+async function suggestionRequest(url, opts) {
+  const result = await api(url, { ...opts, signal: AbortSignal.timeout(10000) });
+  if (result?.ok !== true) throw Error(result?.error || 'Suggestion service unavailable');
+  return result;
+}
+
+async function sendSuggestionFeedback(value) {
+  const suggestion = state.suggestion, box = $('#capability-suggestion');
+  if (!suggestion || !box || state.suggestionPending || !['like', 'dislike'].includes(value)) return;
+  state.suggestionPending = true;
+  box.querySelectorAll('[data-suggestion-feedback]').forEach(b => b.disabled = true);
+  try {
+    await suggestionRequest(`/api/suggestions/${encodeURIComponent(suggestion.id)}/feedback`, { method: 'POST', body: JSON.stringify({ value, suggestion }) });
+    if (state.suggestion === suggestion) {
+      const hadFocus = box.contains(document.activeElement);
+      box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><p class="suggestion-thanks">${value === 'dislike' ? 'Got it, I will not suggest this again' : 'Thanks for the feedback!'}</p>`;
+      if (hadFocus) box.querySelector('[data-suggestion-close]')?.focus({ preventScroll: true });
+      positionSuggestion();
+      state.suggestionTimer = setTimeout(() => { if (state.suggestion === suggestion) clearSuggestion(); }, 2200);
+    }
+    if (value === 'dislike' && state.tab === 'settings') loadMutedSuggestions();
+  } catch (e) { toast('Could not save suggestion feedback: ' + (e.message || e), 'error'); }
+  finally {
+    if (state.suggestion === suggestion) {
+      state.suggestionPending = false;
+      box.querySelectorAll('[data-suggestion-feedback]').forEach(b => b.disabled = false);
+    }
+  }
+}
+
+$('#capability-suggestion')?.addEventListener('click', e => {
+  if (e.target.closest('[data-suggestion-close]')) clearSuggestion();
+  const button = e.target.closest('[data-suggestion-feedback]');
+  if (button) sendSuggestionFeedback(button.dataset.suggestionFeedback);
+});
+$('#capability-suggestion')?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); clearSuggestion(); } });
+window.addEventListener('resize', positionSuggestion);
+window.addEventListener('scroll', positionSuggestion, true);
+window.visualViewport?.addEventListener('resize', positionSuggestion);
+window.visualViewport?.addEventListener('scroll', positionSuggestion);
+if (typeof ResizeObserver !== 'undefined') {
+  const observer = new ResizeObserver(positionSuggestion);
+  ['#chat-form', '#toasts', '.chat-pane'].forEach(selector => { const node = $(selector); if (node) observer.observe(node); });
+}
+window.__demoSuggestion = (partial = {}) => {
+  const suggestion = { id: crypto.randomUUID().replace(/-/g, ''), key: 'calendar+cron', capabilities: ['calendar', 'cron'], title: 'Daily schedule briefing', reason: 'You asked this twice. A daily Cron could do it.', confidence: 0.9, source: 'repeat', turn_id: crypto.randomUUID().replace(/-/g, ''), created_at: isoLocal(nowPhone()), ...partial };
+  showSuggestion(suggestion); return suggestion;
+};
 
 /* ================= 2. dates ================= */
 const nowPhone = () => new Date(Date.now() + state.phoneOffset);
@@ -594,13 +691,44 @@ function afterClear(scopes) {
   if (has('memory')) state.mem = null;
   if (has('agent_state') || phone) state.idle = null;
   if (has('chat')) resetChat();
+  if (has('agent_state')) { clearSuggestion(); state.mutedSeq++; }
   $('#panel').dataset.view = '';
   refresh(); loadProposedBadge();
+  if (has('agent_state') && state.tab !== 'settings') loadMutedSuggestions();
 }
+
+async function loadMutedSuggestions() {
+  const seq = ++state.mutedSeq, list = $('#muted-suggestions-list');
+  if (list) { list.setAttribute('aria-busy', 'true'); list.innerHTML = '<p class="muted small">Loading muted suggestions…</p>'; }
+  try {
+    const result = await suggestionRequest('/api/suggestions/muted');
+    if (!Array.isArray(result.items)) throw Error('Invalid muted suggestions response');
+    if (seq !== state.mutedSeq || !list?.isConnected) return;
+    const items = result.items.filter(item => item && typeof item.key === 'string' && item.key);
+    list.innerHTML = items.length ? items.map(item => `<div class="row muted-suggestion-row"><div><h3>${esc(item.title || item.key)}</h3><small>${esc(item.key.split('+').map(capabilityName).join(' + '))}${item.muted_at ? ' · Muted ' + esc(fmtDateTime(item.muted_at)) : ''}</small></div><button type="button" class="btn" data-act="unmute-suggestion" data-key="${esc(item.key)}" aria-label="Unmute ${esc(item.title || item.key)}">Unmute</button></div>`).join('') : '<p class="muted small">No muted suggestions.</p>';
+  } catch (e) {
+    if (seq !== state.mutedSeq) return;
+    if (list?.isConnected) list.innerHTML = '<p class="muted small">Muted suggestions are unavailable. <button type="button" class="btn" data-act="reload-muted-suggestions">Retry</button></p>';
+    toast('Could not load muted suggestions: ' + (e.message || e), 'error');
+  } finally { if (seq === state.mutedSeq && list?.isConnected) list.removeAttribute('aria-busy'); }
+}
+actions['reload-muted-suggestions'] = () => loadMutedSuggestions();
+actions['unmute-suggestion'] = b => busy(b, async () => {
+  const key = b.dataset.key; if (!key) return;
+  await suggestionRequest('/api/suggestions/muted/' + encodeURIComponent(key), { method: 'DELETE' });
+  toast('Suggestion unmuted', 'success');
+  await loadMutedSuggestions();
+});
 
 async function renderSettings(p, seq) {
   const s = state.settings;
   p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Settings</h2></div><div id="settings-top">${s ? '' : skeleton()}</div><div class="sub-title">Data</div><p class="muted small" style="margin:0 0 10px">Clear test data between experiments. Each button asks for confirmation first.</p><div class="data-grid">${DATA_ACTIONS.map(a => `<div class="data-card ${a.big ? 'big' : ''}"><b>${esc(a.label)}</b><p>${esc(a.desc)}</p><button class="${a.id === 'phone_seed' ? 'secondary' : 'btn danger'}" data-act="data" data-id="${a.id}">${a.id === 'phone_seed' ? 'Reset to seed' : a.big ? 'Clear everything…' : 'Clear…'}</button></div>`).join('')}</div></div>`;
+  const mutedCard = document.createElement('section');
+  mutedCard.id = 'muted-suggestions-card'; mutedCard.className = 'card muted-suggestions-card';
+  mutedCard.setAttribute('aria-labelledby', 'muted-suggestions-title');
+  mutedCard.innerHTML = '<h3 id="muted-suggestions-title">Muted suggestions</h3><p class="muted small">Disliked combinations stay muted until you unmute them.</p><div id="muted-suggestions-list" aria-live="polite"></div>';
+  $('#settings-top')?.after(mutedCard);
+  loadMutedSuggestions();
   const fill = st => {
     if (stale(seq) || !$('#settings-top')) return;
     const ok = st.status.reachable && st.status.model_available;
@@ -646,7 +774,7 @@ function addMessage(role, content, trace) {
   if (trace) d.querySelector('.trace-link').onclick = () => showTrace(trace);
   $('#messages').append(d); scrollChat(); return d;
 }
-function resetChat() { state.session = localStorage.proactSession = crypto.randomUUID(); $('#messages').innerHTML = ''; $('#trace-drawer').classList.add('hidden'); }
+function resetChat() { clearSuggestion(); state.session = localStorage.proactSession = crypto.randomUUID(); $('#messages').innerHTML = ''; $('#trace-drawer').classList.add('hidden'); }
 function showTrace(trace) {
   const d = $('#trace-drawer');
   d.innerHTML = `<div class="panel-title"><h2>Agent trace</h2><button class="quiet" data-close-trace>Close</button></div>${trace.map(t => `<details class="trace-event" open><summary>${esc(t.stage)} · ${t.ms} ms · ${t.llm_calls} LLM calls</summary><b>Input</b><pre>${esc(JSON.stringify(t.input, null, 2))}</pre><b>Output</b><pre>${esc(JSON.stringify(t.output, null, 2))}</pre></details>`).join('')}`;
@@ -656,6 +784,8 @@ const working = stage => `<div class="working"><span class="dots"><i></i><i></i>
 
 async function sendChat(text) {
   if (state.busy) return; state.busy = true;
+  clearSuggestion();
+  const suggestionSession = state.session;
   addMessage('user', text); $('#chat-input').value = ''; $('#chat-send').disabled = true; $('#chat-send').classList.add('spin');
   const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [];
   const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace); };
@@ -669,6 +799,10 @@ async function sendChat(text) {
       for (const packet of packets) {
         const line = packet.split('\n').find(x => x.startsWith('data: ')); if (!line) continue;
         const e = JSON.parse(line.slice(6));
+        if (state.session === suggestionSession) {
+          if (e.type === 'suggestion') showSuggestion(e.suggestion);
+          if (e.type === 'suggestion_withdraw' && typeof e.id === 'string') clearSuggestion(e.id);
+        }
         if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace); }
         if (e.type === 'confirmation') renderConfirmation(assistant, e);
         if (e.type === 'final') { trace = e.trace; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }

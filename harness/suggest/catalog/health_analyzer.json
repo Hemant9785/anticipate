@@ -1,0 +1,21 @@
+{
+  "id": "health_analyzer",
+  "name": "Health Analyzer",
+  "kind": "suggest_only",
+  "role": "primary",
+  "description": "Summarize personal activity and sleep records and notice trends over time.",
+  "examples": [
+    "How has my step count changed this week?",
+    "I would like to understand the sleep data from my watch.",
+    "Am I walking more than I did last month?",
+    "What patterns can I see in my workout history?",
+    "Can I compare my sleep duration on weekdays and weekends?",
+    "I want a weekly summary of my activity and heart rate records."
+  ],
+  "cues": ["step count", "sleep", "workout", "heart rate", "activity"],
+  "read_type": true,
+  "cooldown_messages": 30,
+  "tool_prefixes": [],
+  "title_template": "See trends with {name}",
+  "reason_template": "{name} could summarize patterns in your activity and sleep records."
+}

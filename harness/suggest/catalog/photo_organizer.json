@@ -1,0 +1,30 @@
+{
+  "id": "photo_organizer",
+  "name": "Photo Organizer",
+  "kind": "suggest_only",
+  "role": "primary",
+  "description": "Find, group and tidy a photo library by people, trips or subjects.",
+  "examples": [
+    "My camera roll is full of duplicate holiday photos.",
+    "I wish all our wedding pictures were in one album.",
+    "It takes ages to find pictures of my dog on this phone.",
+    "Can my screenshots be separated from family photos?",
+    "I want to organize my photos by trip and date.",
+    "Which photos in my gallery are blurry or repeated?",
+    "Find all the pictures of my brother from last summer.",
+    "I want every photo that has my best friend in it.",
+    "Group my pictures by the people in them."
+  ],
+  "cues": [
+    "camera roll",
+    "duplicate",
+    "album",
+    "organize my photos",
+    "gallery"
+  ],
+  "read_type": true,
+  "cooldown_messages": 30,
+  "tool_prefixes": [],
+  "title_template": "Tidy your library with {name}",
+  "reason_template": "{name} could group your pictures and make them easier to find."
+}

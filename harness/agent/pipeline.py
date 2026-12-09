@@ -105,7 +105,7 @@ class AgentPipeline:
         except Exception: return original
 
     async def run(self, query, session_id="default", emit=None, request_confirmation=None):
-        trace=[]; emit=emit or (lambda event:None)
+        trace=[]; tools_used=[]; emit=emit or (lambda event:None)
         try:
             from harness.agent.hooks import on_turn_start
             inline_items=on_turn_start(query)
@@ -146,7 +146,7 @@ class AgentPipeline:
             from harness.agent.hooks import on_turn_end
             on_turn_end(query=query,answer=answer,trace=trace,topic=topic.get("new_topic") or topic.get("returning_topic_name",""))
             await publish({"type":"final","answer":answer,"trace":trace})
-            return {"answer":answer,"trace":trace}
+            return {"answer":answer,"trace":trace,"tools_used":tools_used}
         plan=trace_stage(trace,"ToolPlanner",{"query":query,"memories":memories,"now":now,"hints":gate.get("search_queries",[]),"reason":gate.get("reason","")},lambda:ToolPlanner(self.llm).run(query,memories,now,gate.get("search_queries",[]),gate.get("reason","")),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
         auto=bool(settings.get("auto_approve_write_self",False)); action_gate=ActionGate(auto)
@@ -178,6 +178,7 @@ class AgentPipeline:
                     results.append({"step":step["id"],"tool":step["tool"],"ok":False,"error":"User rejected action"}); break
                 approved=dict(prepared); approved["args"]=decision.get("args") or prepared["args"]
                 before=time.perf_counter(); result=executor.run_step(approved,outputs,prepared=True)
+                if result.get("ok"):tools_used.append(approved["tool"])
                 # Public tools can echo private inputs; preserve taint for later steps.
                 if egress: result.update(private=True,data_class="private")
                 trace.append({"stage":"Executor","input":{"step":approved},"output":result,"ms":round((time.perf_counter()-before)*1000,2),"llm_calls":0}); await publish({"type":"trace","trace":trace[-1]})
@@ -207,7 +208,7 @@ class AgentPipeline:
         from harness.agent.hooks import on_turn_end
         on_turn_end(query=query,answer=answer,trace=trace,topic=topic.get("new_topic") or topic.get("returning_topic_name",""))
         await publish({"type":"final","answer":answer,"trace":trace})
-        return {"answer":answer,"trace":trace}
+        return {"answer":answer,"trace":trace,"tools_used":tools_used}
 
     def _write_memory(self,query,answer,observed,results,topic):
         if not self.memory: return {"saved":False,"reason":"Memory stores unavailable"}
