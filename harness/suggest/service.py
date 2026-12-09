@@ -9,7 +9,7 @@ from threading import Lock, RLock
 from harness.agent.llm import llm_coordinator
 from harness.clock import phone_clock
 
-from .catalog import capability_for_tool, load_catalog
+from .catalog import capability_for_tool, combo_texts, load_catalog
 from .embed import make_embed_fn
 from .matcher import CapabilityMatcher
 from .state import SuggestState
@@ -73,12 +73,9 @@ class SuggestService:
                     ids = sorted({"cron", primary["id"]})
                     key = "+".join(ids)
                     if self.state.allowed(key):
-                        context = {"name": cron["name"], "capability": primary["name"],
-                                   "primary": primary["name"], "connector": cron["name"],
-                                   "description": cron["description"]}
+                        title, reason = combo_texts(primary, cron)
                         suggestion = {"id": uuid.uuid4().hex, "key": key, "capabilities": ids,
-                                      "title": cron["title_template"].format(**context),
-                                      "reason": cron["reason_template"].format(**context),
+                                      "title": title, "reason": reason,
                                       "confidence": 0.9, "source": "repeat"}
             if suggestion is None:
                 suggestion = max(result["suggestions"], key=lambda s: s["confidence"], default=None)

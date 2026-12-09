@@ -9,7 +9,7 @@ from harness.clock import phone_clock
 
 import hashlib
 
-from .catalog import catalog_hash, load_catalog
+from .catalog import catalog_hash, combo_texts, load_catalog
 from .embed import cosine
 
 
@@ -196,7 +196,9 @@ class CapabilityMatcher:
         elif crons and solid:
             selections = [(solid[0], crons[0])]
         else:
-            selections = [(hit,) for hit in primaries]
+            # A capability the user already has (e.g. web search) is only worth mentioning as an automation partner.
+            # Only the best match is ever suggested; a lower-ranked capability must not take its place.
+            selections = [(hit,) for hit in primaries[:1] if by_id[hit["id"]].get("suggest_alone", True)]
         suggestions = []
         turn_id = uuid.uuid4().hex
         created_at = phone_clock.iso() if now is None else (now if isinstance(now, str) else now.isoformat())
@@ -207,13 +209,15 @@ class CapabilityMatcher:
                 continue
             primary = next((by_id[hit["id"]] for hit in selection if by_id[hit["id"]]["role"] == "primary"), None)
             connector = next((by_id[hit["id"]] for hit in selection if by_id[hit["id"]]["role"] == "connector"), None)
-            template = connector or primary
-            context = {"name": template["name"], "capability": (primary or template)["name"],
-                       "primary": (primary or template)["name"], "connector": (connector or template)["name"],
-                       "description": template["description"]}
+            if primary and connector:
+                title, reason = combo_texts(primary, connector)
+            else:
+                template = connector or primary
+                context = {"name": template["name"], "capability": template["name"], "primary": template["name"],
+                           "connector": template["name"], "description": template["description"]}
+                title, reason = template["title_template"].format(**context), template["reason_template"].format(**context)
             suggestions.append({"id": uuid.uuid4().hex, "key": key, "capabilities": ids,
-                                "title": template["title_template"].format(**context),
-                                "reason": template["reason_template"].format(**context),
+                                "title": title, "reason": reason,
                                 "confidence": min(1.0, max(0.0, min(hit["score"] for hit in selection))),
                                 "source": "match", "turn_id": turn_id, "created_at": created_at})
         return {"vector": vector, "ranked": ranked, "direct_use": direct_use, "suggestions": suggestions,

@@ -62,14 +62,14 @@ def test_catalog_loads_and_maps_registry_tools():
     catalog = load_catalog()
     assert {item["id"] for item in catalog} == {
         "notes", "calendar", "messages", "alarm", "reminders", "collage",
-        "photo_organizer", "health_analyzer", "cron", "email_trigger", "message_trigger",
+        "photo_organizer", "health_analyzer", "cron", "email_trigger", "message_trigger", "web_search",
     }
-    assert len(catalog) == 11
+    assert len(catalog) == 12
     for item in catalog:
         assert 5 <= len(item["examples"]) <= 10
     for tool in REGISTRY:
-        expected = "reminders" if tool.startswith("reminder_") else tool.split("_")[0]
-        assert capability_for_tool(tool, catalog) == (None if tool == "web_search" else expected)
+        expected = "reminders" if tool.startswith("reminder_") else "web_search" if tool == "web_search" else tool.split("_")[0]
+        assert capability_for_tool(tool, catalog) == expected
     assert capability_for_tool("calendar_get_events") == "calendar"
     assert capability_for_tool("calendarish_get") is None
     assert capability_for_tool("notes_get", []) is None
@@ -143,7 +143,7 @@ def test_nearest_examples_top_k_and_threshold():
                                 config={"nearest_examples": 100, "top_k": 3})
     result = matcher.match("Could any of these help")
     assert [hit["id"] for hit in result["ranked"]] == ["calendar", "notes", "messages"]
-    assert keys(result) == ["calendar", "notes", "messages"]
+    assert keys(result) == ["calendar"]  # ranked lists every match; only the best is ever suggested
     assert result["top_primary"] == "calendar"
     matcher.config["min_sim"] = .95
     result = matcher.match("Could any of these help")
@@ -157,7 +157,7 @@ def test_margin_abstains_on_ambiguous_alternatives_and_is_configurable():
     assert len(result["ranked"]) == 2
     assert result["suggestions"] == []
     matcher.config["margin"] = .005
-    assert keys(matcher.match("Could any of these help")) == ["calendar", "notes"]
+    assert keys(matcher.match("Could any of these help")) == ["calendar"]
 
 
 def test_cue_bonus_is_bounded_and_uses_phrase_boundaries():
@@ -397,3 +397,26 @@ def test_a_question_about_the_users_own_data_is_direct_use_not_a_suggestion():
     assert [s["key"] for s in matcher.match("I have lots of appointments lately")["suggestions"]] == ["calendar"]
     # but the question still counts as a read for repeat detection
     assert asked["is_read"] is True
+
+
+def test_web_search_is_only_an_automation_partner_never_a_standalone_chip():
+    """The user already has web search; it is only worth mentioning paired with cron."""
+    matcher = CapabilityMatcher(Scores(web_search=.9, cron=.1), capabilities("web_search", "cron"))
+    assert matcher.match("Tesla stock keeps moving a lot")["suggestions"] == []
+    paired = matcher.match("I check the Tesla stock price every morning")["suggestions"]
+    assert [s["key"] for s in paired] == ["cron+web_search"]
+    assert paired[0]["title"] == "Automate your daily lookup" and "Web search" in paired[0]["reason"]
+
+
+def test_pair_wording_falls_back_to_the_connector_templates():
+    from harness.suggest.catalog import combo_texts
+    cron = capabilities("cron")[0]
+    calendar = dict(capabilities("calendar")[0])
+    assert combo_texts(calendar, cron)[0] == "Calendar on a schedule"
+    calendar["pair_title_template"] = "Custom {primary}"
+    assert combo_texts(calendar, cron)[0] == "Custom Calendar"
+
+
+def test_a_lower_ranked_capability_never_replaces_a_top_match_that_cannot_appear_alone():
+    matcher = CapabilityMatcher(Scores(web_search=.9, calendar=.6), capabilities("web_search", "calendar"))
+    assert matcher.match("Tesla stock keeps moving a lot")["suggestions"] == []

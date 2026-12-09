@@ -23,6 +23,11 @@ def _validate(item):
         raise ValueError("kind must be tool or suggest_only")
     if item.get("role") not in {"primary", "connector"}:
         raise ValueError("role must be primary or connector")
+    for field in ("pair_title_template", "pair_reason_template"):
+        if field in item and (not isinstance(item[field], str) or not item[field].strip()):
+            raise ValueError(field + " must be a nonempty string when present")
+    if "suggest_alone" in item and not isinstance(item["suggest_alone"], bool):
+        raise ValueError("suggest_alone must be a boolean")
     for field in ("examples", "cues", "tool_prefixes"):
         values = item.get(field)
         if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
@@ -67,6 +72,16 @@ def load_catalog(path=None):
         except (OSError, ValueError, TypeError) as exc:
             raise CatalogError(file.name + ": " + str(exc)) from exc
     return catalog
+
+
+def combo_texts(primary, connector):
+    """Title and reason for a primary+connector suggestion. A primary can override the connector's wording
+    (`pair_title_template`, `pair_reason_template`); otherwise the connector's templates are used."""
+    context = {"name": connector["name"], "capability": primary["name"], "primary": primary["name"],
+               "connector": connector["name"], "description": connector["description"]}
+    title = primary.get("pair_title_template") or connector["title_template"]
+    reason = primary.get("pair_reason_template") or connector["reason_template"]
+    return title.format(**context), reason.format(**context)
 
 
 def catalog_hash(catalog):

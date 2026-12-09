@@ -21,7 +21,8 @@ from harness.suggest.state import SuggestState, TABLES
 
 
 class Embeddings:
-    def __init__(self, catalog):
+    def __init__(self, catalog, favored="calendar"):
+        self.favored = favored
         self.owners = {text: item["id"] for item in catalog for text in item["examples"]}
         self.calls = []
         self.fail = False
@@ -32,14 +33,14 @@ class Embeddings:
             raise RuntimeError("embedding model down")
         if kind == "query":
             return [[1.0, 0.0] for _ in texts]
-        return [[0.9, math.sqrt(0.19)] if self.owners[text] == "calendar" else [0.0, 1.0]
+        return [[0.9, math.sqrt(0.19)] if self.owners[text] == self.favored else [0.0, 1.0]
                 for text in texts]
 
 
-def make_service(tmp_path, *, state_config=None, matcher_config=None, settings=None, store=None):
+def make_service(tmp_path, *, state_config=None, matcher_config=None, settings=None, store=None, favored="calendar"):
     store = store or PhoneStore(tmp_path / "phone.db")
     catalog = load_catalog()
-    embed = Embeddings(catalog)
+    embed = Embeddings(catalog, favored)
     matcher = CapabilityMatcher(embed, catalog, tmp_path / "index.json", matcher_config)
     state = SuggestState(store, config=state_config)
     service = SuggestService(store, lambda: settings or {}, matcher=matcher, state=state,
@@ -402,3 +403,17 @@ def test_pipeline_reports_only_tools_that_executed_ok(tmp_path, monkeypatch, out
         return {"decision": "reject" if outcome == "rejected" else "approve"}
     result = asyncio.run(pipe.run("Remind me to call Mom tomorrow", request_confirmation=confirm))
     assert result["tools_used"] == (["reminder_create"] if outcome == "ok" else [])
+
+
+def test_repeated_web_lookup_suggests_a_scheduled_search_but_the_first_never_does(tmp_path):
+    """Daily stock/news checks: web search alone is never suggested, the 2nd lookup offers cron + web_search."""
+    service, _ = make_service(tmp_path, favored="web_search")
+    async def scenario():
+        first = await ask(service, "Tesla stock price update", "first")
+        second = await ask(service, "Tesla stock price update", "second")
+        assert first == []
+        suggestion = second[0]["suggestion"]
+        assert suggestion["key"] == "cron+web_search" and suggestion["source"] == "repeat"
+        assert suggestion["title"] == "Automate your daily lookup"
+        assert "Web search" in suggestion["reason"]
+    asyncio.run(scenario())
