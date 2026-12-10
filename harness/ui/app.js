@@ -597,19 +597,31 @@ Object.assign(actions, {
 });
 
 const KIND = { calendar_event: 'Calendar event', note: 'Note', reminder: 'Reminder', message_draft: 'Message draft' };
+function proposalDetails(item) {
+  if (item.kind !== 'calendar_event') return kvList(item.payload);
+  const payload = item.payload || {}, missing = !payload.date || !payload.start_time;
+  return (missing ? '<p class="muted small">Fill in the date and start time before adding this event.</p>' : '') + kvList({ ...payload, date: payload.date || 'Not specified', start_time: payload.start_time || 'Not specified', end_time: payload.end_time || 'Not specified (optional)' });
+}
 async function renderProposed(p, seq) {
   if (!state.proposed) p.innerHTML = skeleton();
   const d = await api('/api/proposed'); if (stale(seq)) return; state.proposed = d.items; updateProposedBadge(d.items);
   const rank = { proposed: 0, accepted: 1, dismissed: 2 }, items = [...d.items].sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
   const st = { proposed: 'warn', accepted: 'good', dismissed: '' };
-  p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Proposed <span class="muted small">${d.items.filter(x => x.status === 'proposed').length} waiting</span></h2></div>${items.length ? items.map(x => `<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${esc(x.summary)}</h3><div style="margin:6px 0">${chip(KIND[x.kind] || x.kind)} ${chip(x.status, st[x.status] || '')} <small class="muted">${esc(fmtDateTime(x.created_at))}</small></div></div>${x.status === 'proposed' ? `<div class="row-actions"><button class="primary" data-act="prop" data-do="accept" data-id="${x.id}">${x.kind === 'message_draft' ? 'Review &amp; send' : 'Add'}</button><button data-act="prop" data-do="edit" data-id="${x.id}">Edit</button><button data-act="prop" data-do="dismiss" data-id="${x.id}">Dismiss</button></div>` : ''}</div>${kvList(x.payload)}</article>`).join('') : emptyState('&#128161;', 'Nothing proposed yet', 'When a contact replies to a message the agent sent, its suggestions are staged here for you to approve.')}</div>`;
+  p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Proposed <span class="muted small">${d.items.filter(x => x.status === 'proposed').length} waiting</span></h2></div>${items.length ? items.map(x => `<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${esc(x.summary)}</h3><div style="margin:6px 0">${chip(KIND[x.kind] || x.kind)} ${chip(x.status, st[x.status] || '')} <small class="muted">${esc(fmtDateTime(x.created_at))}</small></div></div>${x.status === 'proposed' ? `<div class="row-actions"><button class="primary" data-act="prop" data-do="accept" data-id="${x.id}">${x.kind === 'message_draft' ? 'Review &amp; send' : 'Add'}</button><button data-act="prop" data-do="edit" data-id="${x.id}">Edit</button><button data-act="prop" data-do="dismiss" data-id="${x.id}">Dismiss</button></div>` : ''}</div>${proposalDetails(x)}</article>`).join('') : emptyState('&#128161;', 'Nothing proposed yet', 'When a contact replies to a message the agent sent, its suggestions are staged here for you to approve.')}</div>`;
 }
 function updateProposedBadge(items) { const n = items.filter(x => x.status === 'proposed').length, el = $('#proposed-count'); el.textContent = n; el.classList.toggle('hidden', !n); }
 async function proposalAction(id, act, btn) {
   const item = (state.proposed || []).find(x => x.id === id) || (await api('/api/proposed')).items.find(x => x.id === id); if (!item) return;
   let data = {};
-  if (act === 'edit') { const payload = await jsonDialog('Edit proposal', item.payload); if (!payload) return; data.payload = payload; }
+  if (act === 'edit' || (act === 'accept' && item.kind === 'calendar_event' && (!item.payload.date || !item.payload.start_time))) {
+    const payload = item.kind === 'calendar_event'
+      ? await openDialog({ title: 'Event details', submit: 'Save', content: `<div class="form-grid">${FIELDS.calendar.map(f => fieldHtml({ ...f, def: '' }, item.payload)).join('')}</div>` })
+      : await jsonDialog('Edit proposal', item.payload);
+    if (!payload) return;
+    data.payload = item.kind === 'calendar_event' ? { ...item.payload, ...payload } : payload;
+  }
   await busy(btn, async () => {
+    if (act === 'accept' && data.payload) await post(`/api/proposed/${id}/edit`, data);
     const r = await post(`/api/proposed/${id}/${act}`, data);
     if (r.requires_confirmation) {
       if (!await confirmDialog('Send this message?', `To ${r.payload.to}: "${r.payload.body}"`, 'Send', false)) return;

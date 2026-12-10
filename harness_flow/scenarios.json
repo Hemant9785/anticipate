@@ -647,7 +647,7 @@
         },
         {
           "title": "Open a reply loop",
-          "plain": "The turn-end hook sees the successful send; LoopIntent asks what answer is awaited.",
+          "plain": "The turn-end intent call returns requires_reply=true and identifies the awaited answer; only then does the hook create a loop.",
           "active_nodes": [
             "loops"
           ],
@@ -743,15 +743,23 @@
               "last_classification": {
                 "outcome": "yes",
                 "detail": "Rohan replied",
-                "message_id": "reply1"
-              }
+                "message_id": "reply1",
+                "resolved": true
+              },
+              "last_reply": "Yes!",
+              "reply_message_ids": [
+                "reply1"
+              ]
             }
           },
           "prompt_vars": {
             "classifier": {
               "intent": "will Rohan join the Goa trip?",
               "sent": "Can you join Goa on 2026-12-20?",
-              "reply": "Yes!"
+              "reply": "Yes!",
+              "source_query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+              "previous_reply": "",
+              "previous_classification": null
             }
           },
           "memory_delta": {
@@ -763,7 +771,7 @@
         },
         {
           "title": "Stage the calendar proposal",
-          "plain": "The yes classification uses the source query date and hardcoded 09:00-18:00 defaults.",
+          "plain": "The classifier resolves the awaited answer and extracts the supported date. Missing start and end times remain blank for the user.",
           "active_nodes": [
             "proposals"
           ],
@@ -779,7 +787,10 @@
             "input": {
               "outcome": "yes",
               "detail": "Rohan replied",
-              "extracted": {}
+              "extracted": {
+                "date": "2026-12-20"
+              },
+              "resolved": true
             },
             "output": {
               "id": "artifact1",
@@ -788,8 +799,8 @@
               "payload": {
                 "title": "Goa trip with Rohan",
                 "date": "2026-12-20",
-                "start_time": "09:00",
-                "end_time": "18:00",
+                "start_time": "",
+                "end_time": "",
                 "location": "",
                 "notes": "Rohan replied"
               },
@@ -799,7 +810,8 @@
               "classification": {
                 "outcome": "yes",
                 "detail": "Rohan replied",
-                "message_id": "reply1"
+                "message_id": "reply1",
+                "resolved": true
               }
             }
           },
@@ -809,7 +821,7 @@
               {
                 "section": "artifacts",
                 "id": "artifact1",
-                "text": "Proposed: Goa trip with Rohan, 2026-12-20, 09:00-18:00."
+                "text": "Proposed: Goa trip with Rohan, 2026-12-20; start time required, end time unspecified."
               }
             ],
             "remove": []
@@ -818,8 +830,68 @@
           "note": "SQLite ID artifact1; Chroma pointer is staged_artifact1. No confidence field or threshold exists."
         },
         {
+          "title": "Fill in event details",
+          "plain": "The proposal UI shows the missing time and opens required date/start fields without default hours. The user supplies 11:20.",
+          "active_nodes": [
+            "proposals"
+          ],
+          "active_edges": [
+            [
+              "phone_ui",
+              "proposals"
+            ]
+          ],
+          "token": "proposals",
+          "io": {
+            "node": "proposals",
+            "input": {
+              "artifact_id": "artifact1",
+              "action": "edit",
+              "payload": {
+                "title": "Goa trip with Rohan",
+                "date": "2026-12-20",
+                "start_time": "11:20",
+                "end_time": "",
+                "location": "",
+                "notes": "Rohan replied"
+              }
+            },
+            "output": {
+              "ok": true,
+              "item": {
+                "id": "artifact1",
+                "loop_id": "loop1",
+                "kind": "calendar_event",
+                "payload": {
+                  "title": "Goa trip with Rohan",
+                  "date": "2026-12-20",
+                  "start_time": "11:20",
+                  "end_time": "",
+                  "location": "",
+                  "notes": "Rohan replied"
+                },
+                "summary": "Rohan said yes to Goa trip. Add it to your calendar?",
+                "status": "proposed",
+                "created_at": "2026-12-09T12:02:00+05:30",
+                "classification": {
+                  "outcome": "yes",
+                  "detail": "Rohan replied",
+                  "message_id": "reply1",
+                  "resolved": true
+                }
+              }
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 8
+        },
+        {
           "title": "Accept creates the event",
-          "plain": "The user's Accept is consent to the proposed calendar payload and closes the loop.",
+          "plain": "After the user supplies the start time, Accept atomically claims and executes the calendar proposal, then closes the loop.",
           "active_nodes": [
             "proposals",
             "registry"
@@ -850,8 +922,8 @@
                 "payload": {
                   "title": "Goa trip with Rohan",
                   "date": "2026-12-20",
-                  "start_time": "09:00",
-                  "end_time": "18:00",
+                  "start_time": "11:20",
+                  "end_time": "",
                   "location": "",
                   "notes": "Rohan replied"
                 },
@@ -861,15 +933,16 @@
                 "classification": {
                   "outcome": "yes",
                   "detail": "Rohan replied",
-                  "message_id": "reply1"
+                  "message_id": "reply1",
+                  "resolved": true
                 },
                 "result": {
                   "ok": true,
                   "item": {
                     "title": "Goa trip with Rohan",
                     "date": "2026-12-20",
-                    "start_time": "09:00",
-                    "end_time": "18:00",
+                    "start_time": "11:20",
+                    "end_time": "",
                     "location": "",
                     "notes": "Rohan replied",
                     "id": "calendar1"
@@ -881,8 +954,8 @@
                 "item": {
                   "title": "Goa trip with Rohan",
                   "date": "2026-12-20",
-                  "start_time": "09:00",
-                  "end_time": "18:00",
+                  "start_time": "11:20",
+                  "end_time": "",
                   "location": "",
                   "notes": "Rohan replied",
                   "id": "calendar1"
@@ -896,7 +969,7 @@
               {
                 "section": "facts",
                 "id": "calendar1",
-                "text": "Calendar: Goa trip with Rohan, 2026-12-20, 09:00-18:00; loop closed."
+                "text": "Calendar: Goa trip with Rohan, 2026-12-20, user start 11:20; end unspecified; loop closed."
               }
             ],
             "remove": [

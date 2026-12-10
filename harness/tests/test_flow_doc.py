@@ -116,7 +116,9 @@ def test_rohan_loop_and_proposal_examples_match_real_shapes(tmp_path, monkeypatc
     assert {k: v for k, v in made[0].items() if k not in {"id", "loop_id"}} == {
         k: v for k, v in artifact.items() if k not in {"id", "loop_id"}}
     assert store.list("calendar")["items"] == []
-    result = make_tools(store)["calendar_create_event"](**artifact["payload"])
+    assert artifact["payload"]["start_time"] == artifact["payload"]["end_time"] == ""
+    edited = next(s["io"]["input"]["payload"] for s in story["steps"] if s["title"] == "Fill in event details")
+    result = make_tools(store)["calendar_create_event"](**edited)
     assert result["ok"] and result["item"]["date"] == "2026-12-20"
 
 

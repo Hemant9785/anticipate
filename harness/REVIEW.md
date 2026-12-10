@@ -60,11 +60,22 @@ Batch 4 verification: varied-domain positive and negative regressions in `harnes
 4.1 matching revision verification: `python -m pytest harness/tests -q`: **554 passed**, 27 dependency deprecation warnings, using the specified WindowsApps Python and no Ollama. `harness/tests/test_egress_matching.py` covers all four ordinary searches through chat/ActionGate and idle (including rewrites), copied note runs, whole emails, spaced/unspaced phone numbers, identifier boundaries, and Cyrillic, Devanagari and Chinese text. One prior 4.1 positive test now uses a long number instead of an ordinary date; accepted 4.2-4.5 behavior/tests are unchanged. Updated source-backed egress rules and rebuilt `harness_flow.html`. Changes remain uncommitted; Batch 5 was not started.
 
 ## Batch 5: proposals and reply loops
-- [ ] 5.1 Generic proposal route is registered before `/send-confirmed` and captures it.
-- [ ] 5.2 Proposal acceptance is not atomic; concurrent requests execute twice.
-- [ ] 5.3 "Maybe" or a question marks a loop replied; later replies are ignored.
-- [ ] 5.4 Every outgoing message creates an awaiting-reply loop, even if nothing was asked.
-- [ ] 5.5 Calendar proposals invent 09:00-18:00 and silently move past dates to future years.
+- [x] 5.1 Generic proposal route is registered before `/send-confirmed` and captures it.
+- [x] 5.2 Proposal acceptance is not atomic; concurrent requests execute twice.
+- [x] 5.3 "Maybe" or a question marks a loop replied; later replies are ignored.
+- [x] 5.4 Every outgoing message creates an awaiting-reply loop, even if nothing was asked.
+- [x] 5.5 Calendar proposals invent 09:00-18:00 and silently move past dates to future years.
+
+Batch 5 implementation notes (all five findings confirmed):
+- 5.1 `harness/server.py` registers the specific confirmed-send route first. Literal `confirmed=true` and message-draft kind remain required; generic acceptance only requests outward confirmation.
+- 5.2 Both execution routes and edit/dismiss share a SQLite `BEGIN IMMEDIATE` claim. Competing requests get 409; the DB write lock is released before tool execution so other artifacts and tool writes can proceed. Success persists accepted status; returned tool failures and raised exceptions restore the exact original retryable proposal, including legacy extensions. A process crash during execution can leave an executing claim requiring manual recovery; this is not crash-level exactly-once execution.
+- 5.3 The existing classifier returns strict boolean `resolved`; unresolved answers stay open and later replies are classified with previous reply context. Unrelated/malformed judgments cannot settle the loop. Duplicate message IDs do not restage unresolved replies. Sending a clarification or timeout nudge keeps the original loop open. Removed English reply regex fallbacks. Resolution semantics still depend on model judgment; tests use fakes.
+- 5.4 The existing intent call returns strict boolean `requires_reply` plus a nonempty intent before creating a loop or a waiting-for memory fact. Informational sends, acknowledgments and invalid/missing model fields create neither. There is no punctuation or user-text matching. Live model accuracy was not exercised.
+- 5.5 Calendar proposals use validated classifier date/start/end fields with the source query and conversation supplied to that same call. No source-text date regexes, default hours or annual roll-forward remain. Missing/ambiguous/invalid fields stay blank; past dates (including leap dates) stay unchanged. The proposal UI shows unspecified fields and requires the user to fill date/start before acceptance; end is optional. Existing stored payloads are preserved because their original provenance cannot distinguish previously invented values from user-entered values. Type/format validation cannot prove that a model extracted the right date.
+
+Batch 5 adds zero LLM calls or stages and changes only two existing prompt contract lines. Varied-domain positive/negative regressions are in `harness/tests/test_proposal_reply_loops.py` and `harness/tests/proposal_ui_test.js`; existing phase-2 and explorer fakes/examples now follow the structured contracts. Legacy loops/proposals load without migration, and no stored data was rewritten. Batches 1-4 and their staged index were preserved; Batch 6 was not started.
+
+Batch 5 verification: `C:\Users\sonuj\AppData\Local\Microsoft\WindowsApps\python.exe -m pytest harness/tests -q`: **607 passed**, 27 dependency deprecation warnings, using fake model/embedding I/O and no Ollama. The first full run found the obsolete explorer proposal example; updated `harness_flow/flow.json` and `harness_flow/scenarios.json`, added an explicit user-fill step, and ran `python build_harness_flow.py` to rebuild `harness_flow.html` before the passing full run. `git diff --check` passes.
 
 ## Batch 6: reliability
 - [ ] 6.1 Disabled alarms and completed reminders fire; repeat ignored; fired ids block later occurrences; normal clock progress never calls `check_due`.

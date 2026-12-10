@@ -1,47 +1,48 @@
 """Incoming reply classification, proposal staging, and mock-clock nudges."""
-import uuid,re,json
+import uuid,json
+from datetime import datetime
 from harness.clock import phone_clock
 from harness.agent.loops import rows,put
 from harness.agent.prompts_p2 import REPLY_CLASSIFIER
+
+def _date_time(value,format):
+    """Validate model fields without guessing or repairing their meaning."""
+    if not isinstance(value,str):return ""
+    try:
+        parsed=datetime.strptime(value,format)
+        return value if parsed.strftime(format)==value else ""
+    except ValueError:return ""
+
 
 def on_incoming_message(store,llm,message,notify=lambda x:None):
     if message.get("direction")!="incoming":return []
     made=[]
     for loop in rows(store,"open_loops"):
         if loop.get("status")!="open" or loop.get("contact","").lower()!=str(message.get("contact","")).lower():continue
+        seen=loop.get("reply_message_ids",[])
+        if message.get("id") and message["id"] in seen:continue
         try:
-            out=llm.chat_json([{"role":"system","content":REPLY_CLASSIFIER},{"role":"user","content":json.dumps({"now":phone_clock.label(),"intent":loop.get("intent",""),"sent":loop.get("sent_message",""),"reply":message.get("body","")},ensure_ascii=False)}])
-            outcome=out.get("outcome","unrelated").lower()
+            out=llm.chat_json([{"role":"system","content":REPLY_CLASSIFIER},{"role":"user","content":json.dumps({"now":phone_clock.label(),"intent":loop.get("intent",""),"source_query":loop.get("source_query",""),"sent":loop.get("sent_message",""),"previous_reply":loop.get("last_reply",""),"previous_classification":loop.get("last_classification"),"reply":message.get("body","")},ensure_ascii=False)}])
+            outcome=out.get("outcome","unrelated")
+            if outcome not in {"yes","no","maybe","question","unrelated"}:outcome="unrelated";out={}
         except Exception:
-            text=message.get("body","").lower();outcome="yes" if re.search(r"\b(yes|sure|i'm in|im in|okay|ok)\b",text) else "no" if re.search(r"\b(no|can't|cannot)\b",text) else "unrelated";out={"detail":message.get("body",""),"extracted":{}}
-        if outcome not in {"yes","no","maybe","question","unrelated"}:outcome="unrelated"
-        loop["last_classification"]={"outcome":outcome,"detail":out.get("detail",""),"message_id":message.get("id")}
+            outcome="unrelated";out={}
+        resolved=out.get("resolved") is True and outcome!="unrelated"
+        loop["last_classification"]={"outcome":outcome,"resolved":resolved,"detail":out.get("detail",""),"message_id":message.get("id")}
+        loop["last_reply"]=message.get("body","")
+        if message.get("id"):loop["reply_message_ids"]=[*seen,message["id"]]
         notify({"id":uuid.uuid4().hex,"type":"reply_classification","text":loop.get("contact","Contact")+" reply classified as "+outcome+": "+str(out.get("detail", "")),"loop_id":loop["id"],"created_at":phone_clock.iso()})
-        if outcome!="unrelated":loop["status"]="replied"
+        if resolved:loop["status"]="replied"
         put(store,"open_loops",loop)
         if outcome=="unrelated":continue
-        if outcome in {"yes","no"}:
-            dates=re.findall(r"\d{4}-\d{2}-\d{2}",loop.get("source_query",""));extracted=out.get("extracted",{}) or {}
-            if not dates:
-                month_match=re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})",loop.get("source_query",""),re.I)
-                if month_match:
-                    try:
-                        from datetime import datetime
-                        dates=[datetime.strptime(f"{month_match.group(1)} {month_match.group(2)} {phone_clock.now().year}","%b %d %Y").date().isoformat()]
-                    except Exception:pass
-            if not dates and extracted.get("date"):dates=[str(extracted["date"])]
-            title=(loop.get("topic") or "Trip")+" with "+loop["contact"]
-            payload={"title":title,"date":dates[0] if dates else "","start_time":extracted.get("time") or "09:00","end_time":"18:00","location":"","notes":out.get("detail","")}
+        if resolved and outcome in {"yes","no"}:
+            extracted=out.get("extracted",{})
+            if not isinstance(extracted,dict):extracted={}
+            title=(loop.get("topic") or "Plan")+" with "+loop["contact"]
+            payload={"title":title,"date":_date_time(extracted.get("date"),"%Y-%m-%d"),"start_time":_date_time(extracted.get("time"),"%H:%M"),"end_time":_date_time(extracted.get("end_time"),"%H:%M"),"location":"","notes":out.get("detail","")}
             kind="calendar_event" if outcome=="yes" else "note"
-            if payload["date"]:  # a date that already passed on the phone clock means "next occurrence"
-                try:
-                    from datetime import datetime
-                    d=datetime.strptime(payload["date"],"%Y-%m-%d").date()
-                    while d<phone_clock.now().date():d=d.replace(year=d.year+1)
-                    payload["date"]=d.isoformat()
-                except Exception:pass
             if kind=="note":payload={"title":title,"body":f"{loop['contact']} replied {outcome}: {out.get('detail','')}. Follow up on plans."}
-        else:kind="message_draft";payload={"to":loop["contact"],"body":"Thanks for letting me know. What dates work for you?"}
+        else:kind="message_draft";payload={"to":loop["contact"],"body":"Thanks for letting me know. Could you clarify your answer?"}
         summary=f"{loop['contact']} said {outcome} to {loop.get('topic') or 'your plan'}. "+("Add it to your calendar?" if kind=="calendar_event" else "Review this suggestion?")
         artifact={"id":uuid.uuid4().hex,"loop_id":loop["id"],"kind":kind,"payload":payload,"summary":summary,"status":"proposed","created_at":phone_clock.iso(),"classification":loop["last_classification"]}
         loop["linked_artifact_hint"]=artifact["id"];put(store,"open_loops",loop)

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -372,47 +373,75 @@ def delete_open_loop(loop_id:str):
 @app.get("/api/proposed")
 def get_proposed():return {"items":hooks.proposed_artifacts()}
 
-@app.post("/api/proposed/{artifact_id}/{action}")
-def proposed_action(artifact_id:str,action:str,data:dict|None=None):
-    a=next((x for x in hooks.proposed_artifacts() if x["id"]==artifact_id),None)
-    if not a:raise HTTPException(404,"Artifact not found")
-    if a.get("status")!="proposed":raise HTTPException(409,"Artifact is no longer proposed")
-    if action=="edit":
-        a["payload"]=(data or {}).get("payload",a["payload"]);a["status"]="proposed";hooks.update_record("proposed_artifacts",a);return {"ok":True,"item":a}
-    if action=="dismiss":
-        a["status"]="dismissed";hooks.update_record("proposed_artifacts",a);hooks.sync_staging_pointers();return {"ok":True,"item":a}
-    if action!="accept":raise HTTPException(400,"Unknown action")
-    if a["kind"]=="message_draft":return {"ok":False,"requires_confirmation":True,"message":"Message drafts need the normal outward confirmation.","payload":a["payload"]}
-    kind=a["kind"];payload=a["payload"]
-    if kind=="calendar_event":
-        tool="calendar_create_event"
-        if not payload.get("date"):raise HTTPException(400,"Add an event date before accepting")
-    elif kind=="note":tool="notes_create"
-    elif kind=="reminder":tool="reminder_create"
-    else:raise HTTPException(400,"Unsupported proposed artifact")
-    result=pipeline.tools[tool](**payload)
-    if not result.get("ok"):raise HTTPException(400,result.get("error","Action failed"))
-    a["status"]="accepted";a["result"]=result;hooks.update_record("proposed_artifacts",a)
-    loop=next((x for x in hooks.open_loops() if x["id"]==a["loop_id"]),None)
-    if loop:loop["status"]="closed";hooks.update_record("open_loops",loop)
-    hooks.sync_staging_pointers()
+@contextmanager
+def _claim_proposal(artifact_id):
+    """Reserve across threads/processes; do not hold a DB write lock during tools."""
+    with store._conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT data FROM proposed_artifacts WHERE id=?",(artifact_id,)).fetchone()
+        if not row:raise HTTPException(404,"Artifact not found")
+        original=row[0];a=json.loads(original)
+        if a.get("status")!="proposed":raise HTTPException(409,"Artifact is no longer proposed or is being processed")
+        claim=json.dumps({**a,"status":"executing","claim_id":uuid.uuid4().hex},ensure_ascii=False)
+        c.execute("UPDATE proposed_artifacts SET data=? WHERE id=?",(claim,artifact_id))
+    saved=original
     try:
-        if pipeline.memory:pipeline.memory.add_facts([{"entity":loop.get("contact","Trip") if loop else "Trip","entity_type":"event","attributes":{"status":"confirmed","summary":a["summary"]}}],source_topic=loop.get("topic","Follow-up") if loop else "Follow-up")
-    except Exception:pass
-    return {"ok":True,"item":a,"result":result}
+        yield a
+        saved=json.dumps(a,ensure_ascii=False)
+    finally:
+        # Exceptions (including failed tools) restore the original retryable proposal.
+        with store._conn() as c:
+            c.execute("UPDATE proposed_artifacts SET data=? WHERE id=? AND data=?",(saved,artifact_id,claim))
+
+
+def _finish_proposal(a,close_loop=True):
+    loop=next((x for x in hooks.open_loops() if x["id"]==a["loop_id"]),None)
+    if loop and close_loop:loop["status"]="closed";hooks.update_record("open_loops",loop)
+    hooks.sync_staging_pointers()
+    return loop
+
 
 @app.post("/api/proposed/{artifact_id}/send-confirmed")
 def send_proposed_draft(artifact_id:str,data:dict):
-    a=next((x for x in hooks.proposed_artifacts() if x["id"]==artifact_id),None)
-    if not a or a.get("status")!="proposed":raise HTTPException(404,"Draft not found")
-    if a.get("kind")!="message_draft" or data.get("confirmed") is not True:raise HTTPException(400,"Explicit outward confirmation required")
-    payload=data.get("payload",a["payload"])
-    result=pipeline.tools["messages_send"](**payload)
-    if not result.get("ok"):raise HTTPException(400,result.get("error","Send failed"))
-    a["status"]="accepted";a["result"]=result;hooks.update_record("proposed_artifacts",a)
-    loop=next((x for x in hooks.open_loops() if x["id"]==a["loop_id"]),None)
-    if loop:loop["status"]="closed";hooks.update_record("open_loops",loop)
-    hooks.sync_staging_pointers()
+    with _claim_proposal(artifact_id) as a:
+        if a.get("kind")!="message_draft" or data.get("confirmed") is not True:raise HTTPException(400,"Explicit outward confirmation required")
+        payload=data.get("payload",a["payload"])
+        result=pipeline.tools["messages_send"](**payload)
+        if not result.get("ok"):raise HTTPException(400,result.get("error","Send failed"))
+        a["status"]="accepted";a["result"]=result
+    # A clarification or nudge is still awaiting the original answer.
+    _finish_proposal(a,close_loop=False)
+    return {"ok":True,"item":a,"result":result}
+
+
+@app.post("/api/proposed/{artifact_id}/{action}")
+def proposed_action(artifact_id:str,action:str,data:dict|None=None):
+    with _claim_proposal(artifact_id) as a:
+        if action=="edit":
+            payload=(data or {}).get("payload",a["payload"])
+            if not isinstance(payload,dict):raise HTTPException(400,"payload must be an object")
+            a["payload"]=payload
+        elif action=="dismiss":a["status"]="dismissed"
+        elif action=="accept":
+            if a["kind"]=="message_draft":return {"ok":False,"requires_confirmation":True,"message":"Message drafts need the normal outward confirmation.","payload":a["payload"]}
+            kind=a["kind"];payload=a["payload"]
+            if kind=="calendar_event":
+                tool="calendar_create_event"
+                if not payload.get("date") or not payload.get("start_time"):raise HTTPException(400,"Add an event date and start time before accepting")
+            elif kind=="note":tool="notes_create"
+            elif kind=="reminder":tool="reminder_create"
+            else:raise HTTPException(400,"Unsupported proposed artifact")
+            result=pipeline.tools[tool](**payload)
+            if not result.get("ok"):raise HTTPException(400,result.get("error","Action failed"))
+            a["status"]="accepted";a["result"]=result
+        else:raise HTTPException(400,"Unknown action")
+    if action!="accept":
+        hooks.sync_staging_pointers()
+        return {"ok":True,"item":a}
+    loop=_finish_proposal(a)
+    try:
+        if pipeline.memory:pipeline.memory.add_facts([{"entity":loop.get("contact","Trip") if loop else "Trip","entity_type":"event","attributes":{"status":"confirmed","summary":a["summary"]}}],source_topic=loop.get("topic","Follow-up") if loop else "Follow-up")
+    except Exception:pass
     return {"ok":True,"item":a,"result":result}
 
 @app.delete("/api/apps/{name}")

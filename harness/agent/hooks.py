@@ -26,8 +26,8 @@ def on_turn_end(*args, **kwargs):
             if stage.get("stage")=="Executor":
                 step=stage.get("input",{}).get("step",{});result=stage.get("output",{})
                 if step.get("tool")=="messages_send" and result.get("ok"):
-                    item=result.get("item",{});create_loop(_store,_llm,item.get("contact",step.get("args",{}).get("to","")),item,query,kwargs.get("topic",""))
-                    if _memory:
+                    item=result.get("item",{});loop=create_loop(_store,_llm,item.get("contact",step.get("args",{}).get("to","")),item,query,kwargs.get("topic",""))
+                    if _memory and loop:
                         try:_memory.add_facts([{"entity":item.get("contact","contact"),"entity_type":"person","attributes":{"waiting_for_reply_to":item.get("body","")[:160]}}],source_topic="Open loops")
                         except Exception:pass
     except Exception:pass

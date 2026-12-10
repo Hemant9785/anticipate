@@ -2224,9 +2224,9 @@
             "func": "on_turn_end",
             "lines": "auto"
           },
-          "explains": "Persists last twenty query/answer/topic/time turns; every successful messages_send opens a loop and adds a waiting-for fact.",
+          "explains": "Persists last twenty query/answer/topic/time turns; successful messages_send uses LoopIntent to decide whether to create a loop and waiting-for fact.",
           "limits": [
-            "No check that the message actually asks for a reply. LoopIntent calls sit outside MemoryWriter trace."
+            "LoopIntent calls sit outside MemoryWriter trace."
           ]
         }
       ],
@@ -3753,8 +3753,8 @@
       "flows": [
         "loops"
       ],
-      "summary": "Stores the awaited answer after each successful confirmed send.",
-      "details": "Turn-end hook creates a loop from sent item contact/body and query/topic. LOOP_INTENT extracts a one-line question; default follow-up window is 24 hours.",
+      "summary": "Stores an awaited answer only when the existing intent call says a reply is required.",
+      "details": "Turn-end hook passes contact/body to LOOP_INTENT. Only requires_reply=true with a nonempty string intent creates a loop; acknowledgments, informational sends and invalid results create none. Default follow-up window is 24 hours.",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json per successful send, outside trace stages; up to 2 requests after repair",
@@ -3791,7 +3791,7 @@
               "binding": "json-input"
             }
           ],
-          "note": "Function source contains exact user JSON and fallback."
+          "note": "Function source contains exact user JSON and strict structured judgment checks."
         }
       ],
       "rules": [
@@ -3803,9 +3803,9 @@
             "func": "create_loop",
             "lines": "auto"
           },
-          "explains": "Stores awaiting_reply/open/nudged=false, sent ID/body, source_query/topic, 24h follow-up and null artifact hint; failure intent uses first 100 body characters.",
+          "explains": "Requires literal boolean requires_reply=true and a nonempty string intent, then stores awaiting_reply/open/nudged=false, sent ID/body, source_query/topic, 24h follow-up and null artifact hint.",
           "limits": [
-            "No thread ID, calendar clash or intent-to-await check."
+            "Model failure creates no loop; existing stored loops still load. No thread ID or calendar clash check."
           ]
         }
       ],
@@ -3877,9 +3877,9 @@
             "func": "on_incoming_message",
             "lines": "auto"
           },
-          "explains": "Only incoming messages and open equal-contact loops classify; every matching loop may run; non-unrelated marks replied.",
+          "explains": "Only incoming messages and open equal-contact loops classify; repeated message IDs are ignored per loop. Only the classifier resolved=true marks replied; unresolved replies remain open for later answers.",
           "limits": [
-            "Not thread-aware. maybe/question also mark replied and stage drafts, unlike design proposal."
+            "Not thread-aware; every matching open loop may classify."
           ]
         },
         {
@@ -3942,8 +3942,13 @@
             "last_classification": {
               "outcome": "yes",
               "detail": "Rohan replied",
-              "message_id": "reply1"
-            }
+              "message_id": "reply1",
+              "resolved": true
+            },
+            "last_reply": "Yes!",
+            "reply_message_ids": [
+              "reply1"
+            ]
           },
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
         }
@@ -3957,8 +3962,8 @@
       "flows": [
         "loops"
       ],
-      "summary": "Classifies yes/no/maybe/question/unrelated with optional date and time.",
-      "details": "Harness system instructions separate untrusted reply data. Generated unsupported outcomes normalize unrelated; errors fall back to visible English regexes.",
+      "summary": "Classifies the reply, whether it settles the awaited answer, and supported date/time fields.",
+      "details": "The existing classifier receives source query, sent text, previous reply/classification and current reply. Strict resolved=true settles a loop. Unknown outcomes or model failure remain unrelated and unresolved; no text matching fallback.",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json per matching open loop; up to 2 requests after repair",
@@ -3998,6 +4003,21 @@
               "name": "reply",
               "from": "Incoming body",
               "binding": "json-input"
+            },
+            {
+              "name": "source_query",
+              "from": "Loop.source_query",
+              "binding": "json-input"
+            },
+            {
+              "name": "previous_reply",
+              "from": "Loop.last_reply or empty",
+              "binding": "json-input"
+            },
+            {
+              "name": "previous_classification",
+              "from": "Loop.last_classification or null",
+              "binding": "json-input"
             }
           ],
           "note": ""
@@ -4005,16 +4025,16 @@
       ],
       "rules": [
         {
-          "title": "Yes/no fallback and outcome whitelist",
+          "title": "Structured resolution and valid outcomes",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/watcher.py",
             "func": "on_incoming_message",
             "lines": "auto"
           },
-          "explains": "On error yes/sure/i'm in/im in/okay/ok becomes yes; no/can't/cannot becomes no; else unrelated. Unknown model outcomes become unrelated.",
+          "explains": "Outcome must match the JSON enum; only literal boolean resolved=true resolves the loop. Invalid outputs and errors cannot infer an answer from user text.",
           "limits": [
-            "No confidence threshold exists; shallow English matching can misread negation."
+            "Semantic judgments still depend on the model. Missing or malformed resolved leaves the loop open."
           ]
         }
       ],
@@ -4035,7 +4055,10 @@
           "example": {
             "intent": "will Rohan join the Goa trip?",
             "sent": "Can you join Goa on 2026-12-20?",
-            "reply": "Yes!"
+            "reply": "Yes!",
+            "source_query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+            "previous_reply": "",
+            "previous_classification": null
           },
           "explain": "Separate user JSON from an open loop and matching incoming message."
         },
@@ -4043,7 +4066,10 @@
           "example": {
             "outcome": "yes",
             "detail": "Rohan replied",
-            "extracted": {}
+            "extracted": {
+              "date": "2026-12-20"
+            },
+            "resolved": true
           },
           "explain": "Real ReplyClassifier contract with the phase2 test fake model values."
         }
@@ -4059,7 +4085,7 @@
         "memory"
       ],
       "summary": "Keeps draft artifacts separate until user acceptance.",
-      "details": "Yes stages a calendar event; no stages a note; maybe/question stage a message draft. Accept writes supported app payloads, marks accepted and closes loop; message drafts need extra explicit send consent.",
+      "details": "Settled yes/no stage calendar/note proposals; unresolved related answers stage clarification drafts. Atomic SQLite claims serialize accept/send/edit/dismiss per artifact. Failed tools leave proposals retryable. Calendar details stay blank when unsupported; sending a clarification keeps the original loop open.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -4067,16 +4093,29 @@
       "prompts": [],
       "rules": [
         {
-          "title": "Proposal dates, defaults and annual roll-forward",
+          "title": "Supported calendar fields without invented defaults",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/watcher.py",
             "func": "on_incoming_message",
             "lines": "auto"
           },
-          "explains": "First source ISO date wins, else English month/day current year, else extracted.date. Yes defaults start 09:00/end 18:00, past date rolls by whole years. No creates note; maybe/question fixed follow-up draft.",
+          "explains": "Calendar date, start and end come only from validated classifier fields; missing or ambiguous fields remain blank. Past dates are preserved, never advanced. No creates a note; unresolved related answers stage a clarification draft.",
           "limits": [
-            "Ignores trip end/extracted.notes; no clash check. Leap-day roll-forward can fail and leave date unchanged."
+            "No calendar clash check; unsupported model semantics cannot be checked by shape validation. Existing stored payloads are preserved."
+          ]
+        },
+        {
+          "title": "Atomic proposal claim and retry",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "_claim_proposal",
+            "lines": "auto"
+          },
+          "explains": "BEGIN IMMEDIATE reserves the record with a unique executing claim, then releases the DB lock before running tools. Competing accept/send/edit/dismiss requests return conflict. Finally persists success or restores the original on failure, only if the claim still matches.",
+          "limits": [
+            "A process crash during execution can leave an executing claim for manual recovery; no crash-level exactly-once guarantee."
           ]
         },
         {
@@ -4087,7 +4126,7 @@
             "func": "proposed_action",
             "lines": "auto"
           },
-          "explains": "Requires proposed status; edits keep proposed; calendar needs date; calendar/note/reminder Accept executes directly then closes loop.",
+          "explains": "Claims the proposed record before edit/dismiss/accept. Calendar acceptance requires date and start time; successful calendar/note/reminder acceptance closes the loop. Failed tool results or exceptions restore the exact original proposal.",
           "limits": [
             "Accept is itself consent, not an ActionGate call. No artifact expiry."
           ]
@@ -4100,7 +4139,7 @@
             "func": "send_proposed_draft",
             "lines": "auto"
           },
-          "explains": "Requires proposed message_draft and confirmed is True; sends exact supplied or staged payload.",
+          "explains": "Registered before the generic action route; requires a claimed proposed message_draft and confirmed is True. Sends exact supplied or staged payload; does not close the original awaiting-answer loop.",
           "limits": [
             "This endpoint does not run reactive injection/egress checks or open a new reply loop."
           ]
@@ -4143,7 +4182,10 @@
           "example": {
             "outcome": "yes",
             "detail": "Rohan replied",
-            "extracted": {}
+            "extracted": {
+              "date": "2026-12-20"
+            },
+            "resolved": true
           },
           "explain": "Offline example from rohan."
         },
@@ -4155,8 +4197,8 @@
             "payload": {
               "title": "Goa trip with Rohan",
               "date": "2026-12-20",
-              "start_time": "09:00",
-              "end_time": "18:00",
+              "start_time": "",
+              "end_time": "",
               "location": "",
               "notes": "Rohan replied"
             },
@@ -4166,7 +4208,8 @@
             "classification": {
               "outcome": "yes",
               "detail": "Rohan replied",
-              "message_id": "reply1"
+              "message_id": "reply1",
+              "resolved": true
             }
           },
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
@@ -9249,7 +9292,7 @@
         {
           "node": "loops",
           "title": "Remember the answer being awaited",
-          "what": "After a successful confirmed send, a model identifies the expected reply and creates an open follow-up."
+          "what": "After a successful confirmed send, the existing model call decides whether an answer is awaited before creating a follow-up."
         },
         {
           "node": "watcher",
@@ -9259,12 +9302,12 @@
         {
           "node": "classifier",
           "title": "Understand the reply",
-          "what": "A model classifies the answer and extracts a possible date or time; fallback rules handle model failure."
+          "what": "The existing model call decides whether the reply settles the question and extracts supported details; unresolved answers keep the loop open."
         },
         {
           "node": "proposals",
           "title": "Stage a proposal",
-          "what": "The harness stores a draft separately from real app data; dates and default hours follow visible rules."
+          "what": "The harness stages a draft separately from app data; missing calendar details stay blank and the user fills them before accepting."
         },
         {
           "node": "phone_ui",

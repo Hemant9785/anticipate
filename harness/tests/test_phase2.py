@@ -13,8 +13,8 @@ class FakeLLM:
     def __init__(self,outcome="yes"):self.outcome=outcome
     def chat_json(self,messages,**kwargs):
         text=" ".join(m["content"] for m in messages)
-        if "one-line answer" in text:return {"intent":"will Rohan join the Goa trip?"}
-        if "Classify the reply" in text:return {"outcome":self.outcome,"detail":"Rohan replied","extracted":{}}
+        if "one-line answer" in text:return {"requires_reply":True,"intent":"will Rohan join the Goa trip?"}
+        if "Classify the reply" in text:return {"outcome":self.outcome,"resolved":self.outcome in {"yes","no"},"detail":"Rohan replied","extracted":{"date":"2026-12-20"}}
         return {}
 
 
@@ -49,6 +49,8 @@ def test_reply_stages_artifact_then_accepts_without_early_calendar_write(tmp_pat
     assert artifacts[0]["kind"]=="calendar_event"
     assert store.list("calendar")["items"]==[]
     payload=artifacts[0]["payload"]
+    assert payload["start_time"]==payload["end_time"]==""
+    payload={**payload,"start_time":"11:20"}  # user supplies the missing time
     result=make_tools(store)["calendar_create_event"](**payload)
     assert result["ok"] and store.list("calendar")["items"][0]["date"]=="2026-12-20"
 
