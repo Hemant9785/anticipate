@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from core.config import AgentModelConfig
+from memory.lifecycle import canonical_app, combine_metadata, source_refs
 from core.models import (
     Conversation,
     KnowledgeItem,
@@ -132,6 +133,8 @@ class MemoryUpdateAgent:
         source_url = data.get("source_url", "")
         title = data.get("title", "")
         metadata = data.get("metadata", {}) if isinstance(data.get("metadata", {}), dict) else {}
+        if not isinstance(metadata.get("tier", "durable"), str) or metadata.get("tier", "durable") not in {"durable", "volatile"}:
+            return MemoryUpdateResult(success=False, action=UpdateAction.SKIPPED, message="Unknown memory tier")
 
         if not content:
             return MemoryUpdateResult(
@@ -144,23 +147,43 @@ class MemoryUpdateAgent:
         content_hash = self._compute_hash(content)
         idempotency_key = metadata.get("idempotency_key")
         if idempotency_key:
-            try:
-                found = self._vector_store._knowledge.get(where={"idempotency_key": idempotency_key}, include=["documents", "metadatas"])
-                if found.get("ids"):
-                    doc_id=found["ids"][0]
-                    self._vector_store.update(doc_id, summary if summary else content[:2000], {**(found.get("metadatas",[{}])[0] or {}), **metadata, "topic":topic,"source_url":source_url,"title":title}, "knowledge")
-                    self._knowledge_index.update_record(doc_id=doc_id,content_hash=content_hash,summary_preview=(summary if summary else content)[:200],source_url=source_url)
-                    return MemoryUpdateResult(success=True,action=UpdateAction.REPLACED,affected_ids=[doc_id],message="Idempotent knowledge refreshed")
-            except Exception:
-                pass
+            found = self._vector_store._knowledge.get(where={"idempotency_key": idempotency_key}, include=["documents", "metadatas"])
+            if not found.get("ids") and metadata.get("tier") == "volatile" and metadata.get("source_id"):
+                # Adopt the old per-item key scheme without rewriting stored
+                # files or keeping a second snapshot after this refresh.
+                legacy = self._vector_store._knowledge.get(where={"source_id": metadata["source_id"]}, include=["documents", "metadatas"])
+                for i, old_meta in enumerate(legacy.get("metadatas", [])):
+                    old_meta = old_meta or {}
+                    if (old_meta.get("tier") == "volatile" and not old_meta.get("source_refs")
+                            and canonical_app(old_meta.get("app")) == canonical_app(metadata.get("app"))):
+                        found = {"ids": [legacy["ids"][i]], "metadatas": [old_meta]}
+                        break
+            for i, doc_id in enumerate(found.get("ids", [])):
+                old_meta = found.get("metadatas", [])[i] or {}
+                if old_meta.get("tier", "durable") != metadata.get("tier", "durable"):
+                    continue
+                return self._do_replace(
+                    {"id": doc_id, "metadata": old_meta}, content, summary, topic,
+                    source_url, title, content_hash, metadata=metadata)
         if self._knowledge_index.exists_by_hash(content_hash):
-            # A repeated volatile observation is a refresh: retain the original
-            # document id while updating its expiry and source metadata.
-            return MemoryUpdateResult(
-                success=True,
-                action=UpdateAction.SKIPPED,
-                message="完全重复内容 (哈希匹配)",
-            )
+            record = self._knowledge_index.get_by_hash(content_hash) if hasattr(self._knowledge_index, "get_by_hash") else None
+            if record:
+                # Only a successful read can establish an orphan. The public
+                # convenience getter also returns None on backend read errors.
+                backing = self._vector_store._knowledge.get(ids=[record["id"]], include=["documents", "metadatas"])
+                old = ({"id": record["id"], "content": backing["documents"][0], "metadata": backing["metadatas"][0] or {}}
+                       if backing.get("ids") else None)
+                if old is None:
+                    self._knowledge_index.update_status(record["id"], KnowledgeStatus.DEPRECATED.value)
+                elif metadata.get("tier", "durable") == "durable" and old.get("metadata", {}).get("tier", "durable") == "durable":
+                    return MemoryUpdateResult(success=True, action=UpdateAction.SKIPPED, message="Duplicate content")
+                elif metadata.get("tier") == "volatile" and old.get("metadata", {}).get("tier") == "volatile":
+                    def identities(meta):
+                        return {(r.get("app"), r.get("source_id")) for r in source_refs(meta)}
+                    if identities(metadata) == identities(old.get("metadata", {})):
+                        return self._do_replace(old, content, summary, topic, source_url, title, content_hash, metadata=metadata)
+            elif metadata.get("tier", "durable") == "durable" and not hasattr(self._knowledge_index, "get_by_hash"):
+                return MemoryUpdateResult(success=True, action=UpdateAction.SKIPPED, message="Duplicate content")
 
         # 2. 语义相似度查重
         similar_docs = self._vector_store.search_knowledge(
@@ -168,7 +191,10 @@ class MemoryUpdateAgent:
             n_results=1,
         )
 
-        if similar_docs and similar_docs[0].get("distance", 1.0) < self.SIMILARITY_THRESHOLD:
+        # Current snapshots must never replace/merge unrelated sources or durable memory.
+        if (similar_docs and similar_docs[0].get("distance", 1.0) < self.SIMILARITY_THRESHOLD
+                and metadata.get("tier", "durable") != "volatile"
+                and similar_docs[0].get("metadata", {}).get("tier", "durable") != "volatile"):
             existing_doc = similar_docs[0]
 
             # 3. LLM 决策
@@ -330,13 +356,17 @@ class MemoryUpdateAgent:
         # 获取源记录内容
         contents = []
         sources = []
+        source_metadata = []
+        source_docs = {}
         topic = ""
 
         for doc_id in source_ids:
             doc = self._vector_store.get_knowledge_by_id(doc_id)
             if doc:
+                source_docs[doc_id] = doc
                 contents.append(doc.get("content", ""))
                 metadata = doc.get("metadata", {})
+                source_metadata.append(metadata)
                 sources.append(metadata.get("source_url", ""))
                 if not topic:
                     topic = metadata.get("topic", "")
@@ -362,6 +392,7 @@ class MemoryUpdateAgent:
             doc_id=new_doc_id,
             content=merged_content,
             metadata={
+                **combine_metadata(*source_metadata, merge=True),
                 "topic": topic,
                 "source_url": combined_sources,
                 "source_type": "merged",
@@ -381,6 +412,10 @@ class MemoryUpdateAgent:
 
         # 标记旧记录为已合并
         for doc_id in source_ids:
+            # A mixed merge is a volatile derived snapshot. Keep its durable
+            # inputs active so expiring/invalidation cannot erase durable knowledge.
+            if any(m.get("tier") == "volatile" for m in source_metadata) and source_docs.get(doc_id, {}).get("metadata", {}).get("tier", "durable") == "durable":
+                continue
             self._knowledge_index.update_status(
                 doc_id=doc_id,
                 status=KnowledgeStatus.MERGED.value,
@@ -503,27 +538,38 @@ class MemoryUpdateAgent:
 
         if existing_id:
             # 更新向量库
-            self._vector_store.update(
+            updated = self._vector_store.update(
                 doc_id=existing_id,
                 content=new_summary if new_summary else new_content[:2000],
                 metadata={
+                    **combine_metadata(existing_doc.get("metadata", {}) or {}, metadata or {}, merge=is_merge),
                     "topic": new_topic,
                     "source_url": new_source_url,
                     "title": new_title,
                     "source_type": "merged" if is_merge else "web_search",
                     "full_content": new_content[:10000] if len(new_content) > 2000 else "",
-                    **(metadata or {}),
                 },
                 collection="knowledge",
             )
+            if updated is not True:
+                raise RuntimeError("Vector knowledge update failed")
 
             # 更新索引
-            self._knowledge_index.update_record(
-                doc_id=existing_id,
-                content_hash=content_hash,
-                summary_preview=(new_summary if new_summary else new_content)[:200],
-                source_url=new_source_url,
-            )
+            record = self._knowledge_index.get_by_id(existing_id) if hasattr(self._knowledge_index, "get_by_id") else True
+            if record is None:
+                self._knowledge_index.insert({"id": existing_id, "content_hash": content_hash, "topic": new_topic,
+                                              "source_url": new_source_url, "summary_preview": (new_summary or new_content)[:200]})
+            else:
+                self._knowledge_index.update_record(
+                    doc_id=existing_id,
+                    content_hash=content_hash,
+                    summary_preview=(new_summary if new_summary else new_content)[:200],
+                    source_url=new_source_url,
+                )
+            if hasattr(self._knowledge_index, "get_by_id"):
+                record = self._knowledge_index.get_by_id(existing_id)
+                if record and record.get("status") != KnowledgeStatus.ACTIVE.value:
+                    self._knowledge_index.update_status(existing_id, KnowledgeStatus.ACTIVE.value)
 
             action = UpdateAction.MERGED if is_merge else UpdateAction.REPLACED
             message = "内容已合并" if is_merge else "内容已替换"

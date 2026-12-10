@@ -93,17 +93,18 @@ class PrefetchExecutor:
     def __init__(self,tools,memory,store,llm=None,check=None):
         self.tools,self.memory,self.store,self.llm=tools,memory,store,llm
         self.check=check or (lambda:None)
-    def _write_report(self,report,source_id):
+    def _write_report(self,report,source_id,metadata=None):
         if not self.memory:return
         from core.models import MemoryUpdateRequest,UpdateType
         from datetime import timedelta
         import hashlib
         content=report["summary"]
-        key=hashlib.sha256(("volatile|web|"+str(source_id or report["topic"])).encode("utf-8")).hexdigest()
-        self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.ADD_KNOWLEDGE,source="harness_idle_report",user_id="asha",data={
+        key=hashlib.sha256(json.dumps(["idle-report",report.get("app","web"),source_id or report["topic"]],sort_keys=True).encode("utf-8")).hexdigest()
+        result=self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.ADD_KNOWLEDGE,source="harness_idle_report",user_id="asha",data={
             "content":content,"summary":content[:500],"topic":report["topic"],"title":"Idle research report","source_url":"web_search",
-            "metadata":{"tier":"volatile","expires_at":(phone_clock.now()+timedelta(hours=6)).isoformat(),"app":report.get("app","web"),"data_class":report.get("data_class","public"),"source_id":str(source_id or report["topic"]),"idempotency_key":key}
+            "metadata":metadata or {"tier":"volatile","expires_at":(phone_clock.now()+timedelta(hours=6)).isoformat(),"app":report.get("app","web"),"data_class":report.get("data_class","public"),"source_id":str(source_id or report["topic"]),"idempotency_key":key}
         }))
+        if not result.success:raise RuntimeError(result.message)
     def run(self,c):
         self.check()
         tool=c.get("tool")
@@ -157,10 +158,17 @@ class PrefetchExecutor:
             source_id=result.get("source_ref",tool)
             source_urls=[source_id]
         self.check()
-        report={"id":uuid.uuid4().hex,"topic":c.get("topic"),"summary":summary,"sources":source_urls,"created_at":phone_clock.iso(),"app":tool.split("_")[0],"data_class":REGISTRY[tool]["data_class"]}
+        report={"id":uuid.uuid4().hex,"topic":c.get("topic"),"summary":summary,"sources":source_urls,"created_at":phone_clock.iso(),"app":REGISTRY[tool]["app"],"data_class":REGISTRY[tool]["data_class"]}
         if self.memory:
-            try:self._write_report(report,source_id)
-            except Exception:pass
+            try:
+                from .observations import snapshots
+                observations,errors=snapshots([{"text":summary,"tier":"volatile","source_step":"idle"}],
+                                             [{**result,"tool":tool,"step":"idle","args":args}])
+                if not observations:raise RuntimeError("; ".join(errors) or "Empty report")
+                self._write_report(report,source_id,observations[0][1])
+                report["memory_saved"]=True
+            except Exception as e:
+                report["memory_saved"]=False;report["memory_error"]=str(e)
         with self.store._conn() as db:db.execute("INSERT INTO prediction_report(id,data) VALUES(?,?)",(report["id"],json.dumps(report)))
         return {"result":result,"report":report}
 class PushScore:
@@ -192,14 +200,8 @@ class IdlePipeline:
         memory=self.pipeline.memory
         if not memory:return 0
         try:
-            found=memory.vector_store._knowledge.get(include=["metadatas"]); expired=[]
-            for ident,meta in zip(found.get("ids",[]),found.get("metadatas",[])):
-                if meta.get("tier")!="volatile" or not meta.get("expires_at"):continue
-                try:
-                    if datetime.fromisoformat(meta["expires_at"])<phone_clock.now():expired.append(ident)
-                except Exception:continue
-            for ident in expired:memory.vector_store.delete(ident,"knowledge")
-            return len(expired)
+            from memory.lifecycle import retire_volatile
+            return retire_volatile(memory,now=phone_clock.now())
         except Exception:return 0
     async def run(self):
         if self.running:return {"ok":False,"error":"Idle run already active"}

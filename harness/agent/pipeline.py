@@ -4,8 +4,7 @@ import json
 import re
 import time
 import uuid
-import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from harness.agent.stages import ActionGate, Executor, Gate, Observer, TopicMonitor, ToolPlanner, order_steps, substitute_refs, trace_stage
 from harness.agent.registry import REGISTRY
@@ -23,6 +22,8 @@ class AgentPipeline:
         self.llm, self.store, self.settings_provider = llm, store, settings_provider
         self.tools = make_tools(store, web_search or self._web_search)
         self.memory = memory if memory is not None else self._make_memory()
+        if store is not None:
+            store.memory_provider = lambda: self.memory
         if self.memory is not None:
             self.memory._retrieval_clock = phone_clock.now
 
@@ -182,7 +183,7 @@ class AgentPipeline:
                 # Public tools can echo private inputs; preserve taint for later steps.
                 if egress: result.update(private=True,data_class="private")
                 trace.append({"stage":"Executor","input":{"step":approved},"output":result,"ms":round((time.perf_counter()-before)*1000,2),"llm_calls":0}); await publish({"type":"trace","trace":trace[-1]})
-                outputs[step["id"]]=result; results.append({"step":step["id"],"tool":step["tool"],**result})
+                outputs[step["id"]]=result; results.append({**result,"step":step["id"],"tool":step["tool"],"args":approved["args"]})
                 if REGISTRY.get(step["tool"],{}).get("kind")=="read": untrusted.append(json.dumps(result,ensure_ascii=False))
                 if not result.get("ok"): break
         observed=trace_stage(trace,"Observer",{"results":results,"now":phone_clock.iso()},lambda:Observer(self.llm).run(query,results,phone_clock.iso()),self.llm)
@@ -215,28 +216,14 @@ class AgentPipeline:
         from core.models import MemoryUpdateRequest, UpdateType
         saved=[];errors=[]
         memory_topic=topic.get("new_topic") or topic.get("returning_topic_name") or getattr(self.memory,"current_topic",None) or "General"
-        for fact in observed.get("facts",[]):
-            tier=fact.get("tier","durable"); text=fact.get("text","").strip()
-            if tier not in {"durable","volatile"}: tier="durable"  # models invent labels ("standard", "info"); never drop the fact
-            # Small models over-label everything "durable"; time-sensitive sources go stale, so force volatile.
-            src_app=str(fact.get("app","")).split("_")[0]
-            if tier=="durable" and src_app in {"calendar","reminder","reminders","alarm","alarms","web"}:
-                tier="volatile"; fact["ttl_seconds"]=21600 if src_app=="web" else 3600
-            if not text: continue
-            private=any(r.get("private") for r in results) or src_app in {"calendar","messages","notes","alarm","alarms","reminder","reminders"}
-            metadata={"tier":tier,"data_class":"private" if private else "public"}
-            app=str(fact.get("app", ""));source_id=str(fact.get("id") or fact.get("source_id") or "")  # the item id (calendar_xxx) is the identity; "s1" is only the plan step
-            if app: metadata["app"]=app
-            if source_id: metadata["source_id"]=source_id
-            if tier=="volatile":
-                try:ttl=max(1,int(fact.get("ttl_seconds",3600)))
-                except Exception:ttl=3600
-                metadata["expires_at"]=(phone_clock.now()+timedelta(seconds=ttl)).isoformat()
-                identity=(tier+"|"+src_app+"|"+source_id) if source_id else (tier+"|"+app+"|"+" ".join(text.casefold().split()))
-                metadata["idempotency_key"]=hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        from .observations import snapshots
+        observations,errors=snapshots(observed.get("facts",[]),results)
+        for text,metadata in observations:
+            tier=metadata["tier"]
             try:
-                self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.ADD_KNOWLEDGE,source="harness_tool_observer",user_id="asha",data={"content":text,"summary":text[:500],"title":"Assistant memory","topic":memory_topic,"source_url":"harness","metadata":metadata}))
-                saved.append(tier)
+                result=self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.ADD_KNOWLEDGE,source="harness_tool_observer",user_id="asha",data={"content":text,"summary":text,"title":"Assistant memory","topic":memory_topic,"source_url":"harness","metadata":metadata}))
+                if result.success:saved.append(tier)
+                else:errors.append(tier+": "+result.message)
             except Exception as e: errors.append(tier+": "+repr(e)[:200])
         # The existing incremental extractor is part of the memory write path.
         try:
@@ -248,7 +235,8 @@ class AgentPipeline:
             updates=extracted.get("profile_updates",{})
             if updates:
                 try:
-                    self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.UPDATE_PROFILE,source="harness_incremental_extraction",user_id="asha",data=updates))
+                    result=self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.UPDATE_PROFILE,source="harness_incremental_extraction",user_id="asha",data=updates))
+                    if not result.success:errors.append("profile: "+result.message)
                 except Exception as e:
                     errors.append("profile: "+repr(e)[:200])
             if extracted.get("extracted_facts"):self.memory.add_facts(extracted["extracted_facts"],source_topic=memory_topic)

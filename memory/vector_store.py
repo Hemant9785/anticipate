@@ -274,7 +274,7 @@ class VectorStore:
         """
         更新文档。
 
-        由于 ChromaDB 不支持直接更新，采用删除+添加的方式。
+        Use Chroma upsert so embedding failure leaves the existing document intact.
 
         Args:
             doc_id: 文档 ID
@@ -285,29 +285,14 @@ class VectorStore:
         Returns:
             是否更新成功
         """
-        try:
-            col = self._get_collection(collection)
-            if col:
-                # 删除旧文档
-                try:
-                    col.delete(ids=[doc_id])
-                except Exception:
-                    pass
-
-                # 添加新文档
-                filtered_metadata = self._filter_metadata(metadata)
-                filtered_metadata["timestamp"] = datetime.now().isoformat()
-                filtered_metadata["updated"] = True
-
-                col.add(
-                    ids=[doc_id],
-                    documents=[content],
-                    metadatas=[filtered_metadata],
-                )
-                return True
-        except Exception:
-            pass
-        return False
+        col = self._get_collection(collection)
+        if col is None:
+            raise ValueError(f"Unknown collection: {collection}")
+        filtered_metadata = self._filter_metadata(metadata)
+        filtered_metadata["timestamp"] = datetime.now().isoformat()
+        filtered_metadata["updated"] = True
+        col.upsert(ids=[doc_id], documents=[content], metadatas=[filtered_metadata])
+        return True
 
     # ==================== 统计方法 ====================
 

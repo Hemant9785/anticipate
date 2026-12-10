@@ -111,13 +111,18 @@ class ProfileStore:
         self._save()
 
     @staticmethod
-    def _validate_values(updates: Dict[str, Any]) -> Dict[str, dict]:
+    def _validate_values(updates: Dict[str, Any]) -> List[tuple]:
         """Keep valid fields/entries from extractor output; never persist malformed data."""
         if not isinstance(updates, dict):
             raise ValueError("Profile updates must be an object")
-        operations = {}
+        operations = []
         for name, raw in updates.items():
             if name not in PROFILE_SCALAR_FIELDS + PROFILE_LIST_FIELDS:
+                continue
+            if isinstance(raw, list) and any(isinstance(item, dict) and "op" in item for item in raw):
+                for item in raw:
+                    if isinstance(item, dict) or isinstance(item, str):
+                        operations.extend(ProfileStore._validate_values({name: item}))
                 continue
             is_list = name in PROFILE_LIST_FIELDS
             explicit = isinstance(raw, dict)
@@ -151,7 +156,7 @@ class ProfileStore:
                 continue
             else:
                 value = value.strip()
-            operations[name] = {**change, "value": value}
+            operations.append((name, {**change, "value": value}))
         return operations
 
     def update(self, updates: Dict[str, Any]) -> UserProfile:
@@ -164,7 +169,7 @@ class ProfileStore:
         if not operations:
             return self.get()
         profile = deepcopy(self.get())
-        for name, change in operations.items():
+        for name, change in operations:
             op, value = change["op"], change["value"]
             is_list = name in PROFILE_LIST_FIELDS
             current = getattr(profile, name)

@@ -17,14 +17,19 @@ Status: `[ ]` open, `[x]` fixed and reviewed, `[-]` rejected with reason. Line n
 - [x] 1.4 Empty values are ignored, so nothing can be cleared/removed/retracted. Add explicit remove / replace / clear to the profile-update contract, backward compatible with append-only updates.
 - [x] 1.5 List contents are not validated (an object inside `interests` is persisted and later breaks prompt formatting). Skip invalid extractor fields/entries while applying valid siblings; tolerate already-stored bad entries.
 
+- [x] Batch 1 follow-up: accept ordered lists of profile operation objects; skip invalid siblings and preserve legacy value lists.
+
 ## Batch 2: volatile memory lifecycle
-- [ ] 2.1 Invalid tiers default to durable; message observations are missing from forced-volatile sources. Reject unknown tiers; derive freshness from executed tool provenance.
-- [ ] 2.2 Multiple facts about one source item share one idempotency key and replace each other. Consolidate per item or distinguish attributes.
-- [ ] 2.3 `harness/server.py` app edits/deletes do not invalidate memories built from that app/source_id.
-- [ ] 2.4 `harness/agent/idle.py` expiry sweep removes vectors but leaves ACTIVE SQLite hashes, so identical content is skipped forever. Keep both consistent; reconcile orphans.
-- [ ] 2.5 `memory/memory_update_agent.py` replace/merge can lose expiry, privacy, source identity. Preserve metadata; privacy propagates; define merged expiry.
-- [ ] 2.6 `memory/vector_store.py` update deletes before adding; embedding failure loses the document silently. Use update/upsert and propagate failure.
-- [ ] 2.7 Writer reports "saved" without checking `MemoryUpdateResult.success`.
+- [x] 2.1 Invalid tiers default to durable; message observations are missing from forced-volatile sources. Reject unknown tiers; derive freshness from executed tool provenance.
+- [x] 2.2 Multiple facts about one source item share one idempotency key and replace each other. Consolidate per item or distinguish attributes.
+- [x] 2.3 `harness/server.py` app edits/deletes do not invalidate memories built from that app/source_id.
+  Follow-up: retirement runs at the shared successful PhoneStore mutation boundary, covering UI additions, all registered write-tool callers and incoming messages. App query snapshots retire too; same-turn observer facts are stored afterward.
+- [x] 2.4 `harness/agent/idle.py` expiry sweep removes vectors but leaves ACTIVE SQLite hashes, so identical content is skipped forever. Keep both consistent; reconcile orphans.
+- [x] 2.5 `memory/memory_update_agent.py` replace/merge can lose expiry, privacy, source identity. Preserve metadata; privacy propagates; define merged expiry.
+- [x] 2.6 `memory/vector_store.py` update deletes before adding; embedding failure loses the document silently. Use update/upsert and propagate failure.
+- [x] 2.7 Writer reports "saved" without checking `MemoryUpdateResult.success`.
+
+Repeated-read follow-up (fixed with 2.1/2.2): source-less observations previously used generated text as identity, and idle searches used returned URLs. They now refresh snapshots keyed by executed source item or tool/arguments, with related facts consolidated per observation. Different sources remain distinct.
 
 ## Batch 3: memory integrity and context
 - [ ] 3.1 Profile and fact JSON writes are not atomic or locked (`profile_store.py`, `fact_store.py`).

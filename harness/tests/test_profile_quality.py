@@ -103,6 +103,20 @@ def test_legacy_append_single_strings_empty_and_replace_empty_values(store):
     assert store.get_interests() == ["Bookbinding"]
 
 
+def test_operation_lists_apply_in_order_and_skip_invalid_siblings(store):
+    store.update({"interests": ["Microscopy"], "goals": ["Learn cello"], "location": "Lyon"})
+    store.update({"interests": [change("append", "Stargazing"), change("remove", "Microscopy"),
+                                {"op": "erase"}, change("append", "Woodworking")],
+                  "goals": [change("clear"), change("append", "Run a marathon")],
+                  "location": [change("replace", "Turin"), change("remove", "Lyon")]})
+    loaded = ProfileStore(store.user_id, store.storage_config).get()
+    assert loaded.interests == ["Stargazing", "Woodworking"]
+    assert loaded.goals == ["Run a marathon"] and loaded.location == "Turin"
+    before = copy.deepcopy(loaded.to_dict())
+    store.update({"interests": [{"op": "replace", "value": [None]}, {"op": "erase"}]})
+    assert store.get().to_dict() == before
+
+
 @pytest.mark.parametrize("initial", ["legacy", "confirmed"])
 def test_inferred_scalar_cannot_overwrite_or_clear_confirmed_location(store, initial):
     store.update({"location": "Nairobi" if initial == "legacy" else change("replace", "Nairobi", source="I live in Nairobi")})

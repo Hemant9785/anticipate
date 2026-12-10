@@ -430,7 +430,8 @@ def send_proposed_draft(artifact_id:str,data:dict):
 def app_clear(name):
     track_activity()
     if name not in store.APPS:raise HTTPException(404,"Unknown app")
-    return store.clear_all(name)
+    result=store.clear_all(name)
+    return result
 
 @app.post("/api/data/clear")
 def data_clear(data:dict):

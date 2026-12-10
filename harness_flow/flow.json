@@ -853,6 +853,19 @@
           ]
         },
         {
+          "title": "Successful app mutation retires old volatile snapshots",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/apps/store.py",
+            "func": "PhoneStore._mutation_result",
+            "lines": "auto"
+          },
+          "explains": "All phone writes, including tools and incoming/UI additions, retire source and query snapshots after commit. Registry kind/app metadata determines mutable apps. Retirement precedes the turn's Observer memory writes.",
+          "limits": [
+            "Durable memory, other apps and unrelated source items remain; memory backend failures are logged without retrying a committed phone mutation."
+          ]
+        },
+        {
           "title": "Seed data and relative dates",
           "kind": "heuristic",
           "ref": {
@@ -1651,7 +1664,7 @@
         "memory"
       ],
       "summary": "Adds source identity, privacy and freshness to observed facts.",
-      "details": "Submits durable/volatile knowledge to the shared updater, then runs incremental extraction. Invalid tiers become durable rather than losing an observation.",
+      "details": "Rejects invalid tiers and unresolved provenance, consolidates facts per executed source item or tool/arguments snapshot, and checks update success before reporting a save. Then runs incremental extraction.",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 incremental extractor + conditional nested dedupe/merge requests; shown separately, no extra orchestration call",
@@ -1659,29 +1672,29 @@
       "prompts": [],
       "rules": [
         {
-          "title": "Tier normalization, volatile forcing, TTL and private taint",
+          "title": "Executed provenance, volatile freshness and private taint",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/agent/pipeline.py",
-            "func": "AgentPipeline._write_memory",
+            "file": "harness/agent/observations.py",
+            "func": "snapshots",
             "lines": "auto"
           },
-          "explains": "Durable calendar/reminder/reminders/alarm/alarms/web facts force volatile; web TTL 21600 seconds, others 3600. Explicit volatile defaults 3600 and clamps >=1. Any private result taints all facts.",
+          "explains": "Validates tiers and executed step/item references. All current tool observations are volatile; registry TTL caps are 21600 seconds for web and 3600 for phone apps, including messages and notes. Privacy comes from the matched execution.",
           "limits": [
-            "Notes/messages are private but are not force-volatile; a model can persist them as durable."
+            "Meaning and factual support still depend on the observer model; unresolved provenance is rejected."
           ]
         },
         {
           "title": "Volatile idempotency key",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/agent/pipeline.py",
-            "func": "AgentPipeline._write_memory",
+            "file": "harness/agent/observations.py",
+            "func": "snapshots",
             "lines": "auto"
           },
-          "explains": "Hashes tier|source-app-prefix|item ID, else tier|full app|normalized text; id wins over source_id.",
+          "explains": "Consolidates all facts for one source item per observation. Snapshot identity hashes app and actual item ID, or executed tool/arguments when no item ID is available; wording and transient step IDs are excluded.",
           "limits": [
-            "Missing item IDs make refresh identity text-dependent; s1 is not app item identity."
+            "Different query arguments remain different snapshots; code does not infer semantic equivalence."
           ]
         }
       ],
@@ -1880,7 +1893,7 @@
             "func": "MemoryUpdateAgent._add_knowledge",
             "lines": "auto"
           },
-          "explains": "Identity-key refresh first, then SHA-256 exact skip, then raw top-1 vector search using content first 2000 characters, then skip/replace/merge.",
+          "explains": "Identity refresh checks vector success before index changes. Hash lookup verifies the backing vector and retires old orphans. Volatile snapshots cannot semantically replace unrelated or durable records.",
           "limits": [
             "Semantic dedupe search is not ACTIVE/expiry-filtered like retrieval."
           ]
@@ -1919,9 +1932,9 @@
             "func": "MemoryUpdateAgent._do_replace",
             "lines": "auto"
           },
-          "explains": "Retains document ID and updates vector and index hash/preview/source, with source_type merged on merge.",
+          "explains": "Retains document ID, checks vector success, updates hash/preview/source and reactivates a refreshed record. Metadata inherits omitted fields; privacy propagates and merged expiry is the earliest input expiry.",
           "limits": [
-            "Does not explicitly reactivate SQLite status."
+            "Vector and SQLite writes remain separate operations; later reconciliation repairs missing records."
           ]
         },
         {
@@ -2314,13 +2327,13 @@
           "title": "Volatile expiry janitor",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/agent/idle.py",
-            "func": "IdlePipeline._sweep_expired",
+            "file": "memory/lifecycle.py",
+            "func": "retire_volatile",
             "lines": "auto"
           },
-          "explains": "Deletes expired volatile vector docs at cycle start and clock changes.",
+          "explains": "Expires volatile vectors and deprecates their SQLite hashes, retaining index history. Reconciles old SQLite/vector orphans after successful reads. App mutations use the same source-scoped retirement path.",
           "limits": [
-            "Does not remove SQLite index rows or durable old-expiry docs."
+            "Durable vectors are retained; malformed expiry values are skipped."
           ]
         },
         {
@@ -3106,16 +3119,16 @@
           ]
         },
         {
-          "title": "Six-hour report TTL and identity hash",
+          "title": "Provenance-based report freshness and checked writes",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/idle.py",
-            "func": "PrefetchExecutor._write_report",
+            "func": "PrefetchExecutor.run",
             "lines": "auto"
           },
-          "explains": "Writes volatile expiry +6h and SHA-256 of volatile|web|source identity with app/data_class/source_id.",
+          "explains": "Uses executed provenance for app/item or tool/arguments identity, registry TTL caps and source references. Repeated searches refresh a report even when returned URLs change. Exposes memory_saved and memory_error.",
           "limits": [
-            "Direct app reports also use this web key prefix and six-hour TTL."
+            "A report can still be delivered when its memory write fails; the failure is recorded on the report."
           ]
         },
         {
@@ -8683,7 +8696,7 @@
       "id": "profile_store--profile",
       "from": "profile_store",
       "to": "profile",
-        "label": "read user-facing profile with inferred markers",
+      "label": "read user-facing profile with inferred markers",
       "flows": [
         "chat",
         "memory"
