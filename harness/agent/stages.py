@@ -43,15 +43,21 @@ class Gate:
                 except Exception: continue
             if meta.get("tier") in {"pointer","procedure"} or str(m.get("id"," ")).startswith("staged_"): continue
             fresh.append(m)
-        pieces=[]
+        pieces=[]; assistant_pieces=[]
         for m in fresh:
             value=m.get("content") or m.get("summary") or m.get("profile")
             if not value and m.get("facts"): value=json.dumps(m.get("facts"),ensure_ascii=False)
-            if value: pieces.append(str(value))
+            if value:
+                pieces.append(str(value))
+                if not m.get("profile"): assistant_pieces.append(str(value))
+        assistant_content="\n".join(assistant_pieces)
         memory_content="\n".join(pieces) or "There is no relevant information in memory."
         if history:  # the original reactive path also has the running conversation available to planning
-            memory_content=memory_content+"\nRecent conversation (this chat):\n"+str(history)[-1500:]
+            recent="\nRecent conversation (this chat):\n"+str(history)[-1500:]
+            memory_content+=recent
+            assistant_content+=recent
         memory_content=(memory_content+"\n"+self.LIVE_SOURCE_NOTE).strip()
+        assistant_content=(assistant_content+"\n"+self.LIVE_SOURCE_NOTE).strip()
         try:
             agent=self.planning_agent
             if agent is None:
@@ -63,16 +69,16 @@ class Gate:
                 agent=PlanningAgent(Config().agents.planning,_MemoryLLM(self.llm),MemoryView())
             verdict=agent.run(query)
             sufficient=verdict.get("memory_sufficient") is True
-            return {**verdict,"answerable":sufficient,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content}
+            return {**verdict,"answerable":sufficient,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
         except Exception as exc:
-            return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+str(exc)[:300],"error":str(exc)[:300],"fresh_memories":fresh,"memory_content":memory_content}
+            return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+str(exc)[:300],"error":str(exc)[:300],"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
 
 
 class ToolPlanner:
     def __init__(self,llm): self.llm=llm
     def run(self,query,memories,now,hints=None,reason=""):
         catalog=[{k:v for k,v in x.items() if k!="parameters"} | {"params":x["parameters"]} for x in REGISTRY.values()]
-        prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False)[:3000],"tools":catalog},ensure_ascii=False)
+        prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False),"tools":catalog},ensure_ascii=False)
         try: result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
         except Exception: result={"steps":[]}
         steps=result.get("steps",[]) if isinstance(result,dict) else []

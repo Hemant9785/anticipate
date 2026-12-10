@@ -231,8 +231,8 @@
         "chat",
         "memory"
       ],
-      "summary": "Combines original context with ranked facts, profile and fresh hits.",
-      "details": "The original formatter retains facts, knowledge, related conversations, preferences and temporal sections. The harness adds top-ranked facts and raw metadata hits; its top-k caps do not cap the original all-facts section.",
+      "summary": "Selects complete relevant memories once per identity.",
+      "details": "The shared memory facade deduplicates complete facts, profile entries, active knowledge, conversations and preferences. Small stores pass through without ranking. Over budget, the existing embedding function ranks candidates; failure uses stable identity order. Whole records fit a 12000-character context budget and a 4000-character profile budget. Omitted records produce a notice. The Assistant receives the profile separately, once.",
       "origin": "adapted",
       "uses_llm": false,
       "llm_calls": "0",
@@ -240,16 +240,16 @@
       "prompts": [],
       "rules": [
         {
-          "title": "Harness retrieval top-k and token ranking",
+          "title": "Shared structured retrieval",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/agent/pipeline.py",
-            "func": "AgentPipeline._retrieve",
+            "file": "memory/context.py",
+            "func": "retrieve_context",
             "lines": "auto"
           },
-          "explains": "Requests 12 active hits; first four expand query tokens; at most eight facts are ranked by shared tokens then ratio; returns first four hits plus profile and original context.",
+          "explains": "Deduplicates facts by normalized entity, knowledge by document id, conversations by topic and profile entries by field and normalized value. Retains full selected records and source metadata.",
           "limits": [
-            "The original context still includes all formatted facts; matching is token-based."
+            "Semantic overlap without shared identity is not guessed by code."
           ]
         },
         {
@@ -260,22 +260,35 @@
             "func": "MemorySystem.search_active_knowledge",
             "lines": "auto"
           },
-          "explains": "Overfetches 2x, checks SQLite ACTIVE status, excludes staged IDs and staged/pointer/procedure tiers, then filters expired/malformed timestamps with the supplied mock clock.",
+          "explains": "Checks SQLite ACTIVE status, excludes staged IDs and staged/pointer/procedure tiers, then filters expired/malformed timestamps with the supplied mock clock. A null query reads all candidates without embeddings.",
           "limits": [
             "Freshness depends on metadata; unindexed records with IDs are hidden."
           ]
         },
         {
-          "title": "Original context sections and time regex",
+          "title": "Embedding ranking and hard context budget",
+          "kind": "heuristic",
+          "ref": {
+            "file": "memory/context.py",
+            "func": "retrieve_context",
+            "lines": "auto"
+          },
+          "explains": "Only over-budget stores use existing embeddings. Complete records fit the context and profile caps; omitted records produce a notice. Embedding errors use deterministic identity order.",
+          "limits": [
+            "Whole records larger than the budget are omitted. Embedding ranking cannot guarantee every dependency is included."
+          ]
+        },
+        {
+          "title": "Timestamp-window lookup",
           "kind": "heuristic",
           "ref": {
             "file": "memory/memory_system.py",
-            "func": "MemorySystem.format_context_for_query",
+            "func": "MemorySystem.temporal_context_for_query",
             "lines": "auto"
           },
-          "explains": "Uses knowledge top-3, conversations top-2, preferences top-3. Timestamp after around/at/during/about enables temporal context. sentiment queries return temporal context alone from this formatter.",
+          "explains": "Retains the existing timestamp pattern and temporal-window lookup.",
           "limits": [
-            "English patterns; harness separately appends its own facts/profile/hits even for sentiment queries."
+            "The existing timestamp patterns are English and inspect saved messages."
           ]
         },
         {
@@ -286,62 +299,35 @@
             "func": "MemorySystem._get_temporal_context",
             "lines": "auto"
           },
-          "explains": "Uses plus/minus ten minutes, or two for sentiment; text caps 100/300 characters and marks the closest message.",
+          "explains": "Uses plus/minus ten minutes, or two for sentiment, and marks the closest message. Context retrieval requests whole window records, which share the context budget.",
           "limits": [
             "Only persisted topic messages are inspected."
           ]
         },
         {
-          "title": "Person relation vocabulary",
-          "kind": "keywords",
+          "title": "Conservative entity identity",
+          "kind": "heuristic",
           "ref": {
-            "file": "memory/fact_store.py",
-            "name": "_RELATION_WORDS",
-            "class": "FactStore",
-            "as": "constants"
+            "file": "memory/memory_system.py",
+            "func": "MemorySystem.add_facts",
+            "lines": "auto"
           },
-          "explains": "Fixed relationship words used by original facts display dedupe.",
+          "explains": "Only exact store identities merge; partial names, shared relationships and reordered tokens remain distinct.",
           "limits": [
-            "English vocabulary cannot cover all relationships."
+            "Homonyms with identical canonical names remain limited by the original name-keyed store."
           ]
         },
         {
-          "title": "Relation-word stopwords",
+          "title": "Bounded general profile view",
           "kind": "heuristic",
           "ref": {
-            "file": "memory/fact_store.py",
-            "func": "FactStore._is_relation_word",
+            "file": "core/models.py",
+            "func": "UserProfile.to_prompt_text",
             "lines": "auto"
           },
-          "explains": "Removes my/the/a/an before checking the relation vocabulary.",
+          "explains": "Caps general profile text and list counts without modifying storage. Query retrieval can select needed entries anywhere in a list in full.",
           "limits": [
-            "Only affects displayed fact merging."
-          ]
-        },
-        {
-          "title": "Parenthesis and whitespace name normalization",
-          "kind": "heuristic",
-          "ref": {
-            "file": "memory/fact_store.py",
-            "func": "FactStore._base_name",
-            "lines": "auto"
-          },
-          "explains": "Removes parenthesized text and collapses whitespace before display matching.",
-          "limits": [
-            "Parenthesized text can distinguish people."
-          ]
-        },
-        {
-          "title": "Person display dedupe",
-          "kind": "heuristic",
-          "ref": {
-            "file": "memory/fact_store.py",
-            "func": "FactStore._deduplicate_facts",
-            "lines": "auto"
-          },
-          "explains": "Merges person token subsets or one relation-only entity into a named person with the same relationship.",
-          "limits": [
-            "Overlapping name tokens can conflate distinct people; underlying facts are not rewritten."
+            "Over-budget query profiles depend on embedding relevance and the profile cap."
           ]
         },
         {
@@ -717,7 +703,7 @@
             },
             {
               "name": "memory",
-              "from": "Retrieved memory JSON first 3000 characters",
+              "from": "Bounded selected memory JSON; each record is whole",
               "binding": "json-input"
             },
             {
@@ -1511,11 +1497,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "memory profile text or fallback Asha in Bengaluru"
+              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
             },
             {
               "name": "relevant_memories",
-              "from": "Gate.memory_context without harness tool-result additions"
+              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -1535,11 +1521,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "memory profile text or fallback Asha in Bengaluru"
+              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
             },
             {
               "name": "relevant_memories",
-              "from": "Gate.memory_context first 3000 characters, else None"
+              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -1559,11 +1545,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "memory profile text or fallback Asha in Bengaluru"
+              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
             },
             {
               "name": "relevant_memories",
-              "from": "Known from memory: first 2500 Gate context characters + executor results JSON first 4500 characters labeled untrusted"
+              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -2042,16 +2028,16 @@
       ],
       "rules": [
         {
-          "title": "Fact entity token-subset merge",
+          "title": "Conservative fact identity",
           "kind": "heuristic",
           "ref": {
             "file": "memory/memory_system.py",
             "func": "MemorySystem.add_facts",
             "lines": "auto"
           },
-          "explains": "Equal normalized names or same-type token subsets reuse the existing entity, e.g. Goa / Goa trip.",
+          "explains": "Delegates canonical names directly to FactStore; no token-subset or relationship merging.",
           "limits": [
-            "Can conflate distinct entities with a short shared name."
+            "The extractor must emit the same canonical name for aliases; ambiguous names stay separate."
           ]
         },
         {
@@ -2130,6 +2116,32 @@
           "explains": "Exposes usable typed profile values and preserves malformed original fields in legacy_invalid_fields during subsequent saves.",
           "limits": [
             "Malformed entries are preserved as data, but excluded from profile prompt text."
+          ]
+        },
+        {
+          "title": "JSON transaction and atomic replacement",
+          "kind": "heuristic",
+          "ref": {
+            "file": "memory/json_storage.py",
+            "func": "store_access",
+            "lines": "auto"
+          },
+          "explains": "Locks a stable sidecar across threads and processes, reloads the latest file inside the transaction and atomically replaces UTF-8 JSON.",
+          "limits": [
+            "Callers explicitly saving a whole profile still request replacement semantics."
+          ]
+        },
+        {
+          "title": "Incremental conversation index refresh",
+          "kind": "heuristic",
+          "ref": {
+            "file": "memory/memory_system.py",
+            "func": "MemorySystem.append_interaction_to_topic",
+            "lines": "auto"
+          },
+          "explains": "Saves the transcript and refreshes one stable vector per topic from its current summary and structured details.",
+          "limits": [
+            "An embedding failure propagates; saved JSON survives and the old vector remains until the next successful save."
           ]
         }
       ],
@@ -4767,7 +4779,7 @@
           },
           "explains": "UI removes exact duplicates by entity/type/attributes/relationship JSON and groups remaining rows by lowercased entity.",
           "limits": [
-            "Does not merge token-subset names or combine attributes; original FactStore display dedupe is separate."
+            "Does not merge token-subset names or combine attributes; FactStore also preserves distinct stored identities."
           ]
         },
         {

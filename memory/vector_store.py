@@ -63,6 +63,40 @@ class VectorStore:
             **collection_options,
         )
 
+    def context_records(self, collection: str) -> List[Dict[str, Any]]:
+        """Read complete candidates without embedding a query."""
+        data = getattr(self, "_" + collection).get(include=["documents", "metadatas"])
+        return [{"id": ident, "content": content, "metadata": meta or {}}
+                for ident, content, meta in zip(data["ids"], data["documents"], data["metadatas"])]
+
+    def rank_context(self, query: str, contents: List[str]) -> List[int]:
+        """Cosine rank with the same embedding function as the memory collections."""
+        import math
+        # Reuse embeddings of unchanged records across turns; discard stale entries.
+        embed = self._knowledge._embedding_function
+        previous = getattr(self, "_context_embeddings", {})
+        missing = list(dict.fromkeys(text for text in contents if text not in previous))
+        vectors = embed(input=[query] + missing)
+        if len(vectors) != len(missing) + 1:
+            raise ValueError("Incomplete context embeddings")
+        cached = {text: previous[text] for text in contents if text in previous}
+        cached.update(zip(missing, vectors[1:]))
+        target = vectors[0]
+        def unit(vector):
+            length = math.sqrt(sum(float(x) ** 2 for x in vector))
+            if not math.isfinite(length) or length == 0:
+                raise ValueError("Invalid context embedding")
+            return [float(x) / length for x in vector]
+        target = unit(target)
+        scores = []
+        for text in contents:
+            vector = unit(cached[text])
+            if len(vector) != len(target):
+                raise ValueError("Inconsistent context embedding dimensions")
+            scores.append(sum(a * b for a, b in zip(target, vector)))
+        self._context_embeddings = cached
+        return sorted(range(len(contents)), key=lambda i: -scores[i])
+
     # ==================== 查询方法 ====================
 
     def search_knowledge(
@@ -219,6 +253,18 @@ class VectorStore:
             documents=[content],
             metadatas=[filtered_metadata],
         )
+
+    def refresh_conversation(self, topic: str, content: str, metadata: Dict[str, Any]) -> None:
+        """Replace a topic's derived index only after its new embedding succeeds.
+
+        Old UUID-based vectors remain readable until that topic is next saved.
+        """
+        doc_id = "conversation_" + str(uuid.uuid5(uuid.NAMESPACE_URL, topic))
+        self.update(doc_id, content, {**metadata, "topic": topic, "type": "conversation"}, "conversations")
+        old = self._conversations.get(where={"topic": topic}, include=["metadatas"])
+        obsolete = [ident for ident in old["ids"] if ident != doc_id]
+        if obsolete:
+            self._conversations.delete(ids=obsolete)
 
     def add_preference(
         self,

@@ -9,6 +9,8 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from memory.json_storage import atomic_write_json, path_lock, store_access
+
 from core.config import StorageConfig
 from core.models import (
     PROFILE_LIST_FIELDS, PROFILE_SCALAR_FIELDS, UserProfile,
@@ -54,10 +56,13 @@ class ProfileStore:
         self.storage_config = storage_config
         self.file_path = storage_config.get_profile_path(user_id)
         self._profile: Optional[UserProfile] = None
-        self._load()
+        with path_lock(self.file_path):
+            self._load()
 
     def _load(self) -> None:
         """从文件加载画像"""
+        self._profile = None
+        self._load_error = None
         if self.file_path.exists():
             try:
                 with open(self.file_path, "r", encoding="utf-8") as f:
@@ -65,17 +70,16 @@ class ProfileStore:
                     self._profile = UserProfile.from_dict(data)
                     for name in PROFILE_LIST_FIELDS:
                         setattr(self._profile, name, _deduplicate(getattr(self._profile, name)))
-            except (json.JSONDecodeError, KeyError) as e:
-                print(f"[ProfileStore] 加载画像失败: {e}")
-                self._profile = None
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                self._load_error = exc
 
     def _save(self) -> None:
-        """保存画像到文件"""
+        if self._load_error is not None:
+            raise ValueError("Cannot overwrite an unreadable profile file") from self._load_error
         if self._profile:
-            self.file_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.file_path, "w", encoding="utf-8") as f:
-                json.dump(self._profile.to_dict(), f, ensure_ascii=False, indent=2)
+            atomic_write_json(self.file_path, self._profile.to_dict())
 
+    @store_access
     def get(self) -> UserProfile:
         """
         获取用户画像。
@@ -90,6 +94,7 @@ class ProfileStore:
             self._save()
         return self._profile
 
+    @store_access
     def save(self, profile: UserProfile) -> None:
         """
         保存用户画像。
@@ -159,6 +164,7 @@ class ProfileStore:
             operations.append((name, {**change, "value": value}))
         return operations
 
+    @store_access
     def update(self, updates: Dict[str, Any]) -> UserProfile:
         """Legacy strings/lists append or set; field objects support append/replace/remove/clear.
 
@@ -282,6 +288,7 @@ class ProfileStore:
         profile = self.get()
         return profile.research_history
 
+    @store_access
     def exists(self) -> bool:
         """
         检查画像是否存在且有内容。
@@ -310,6 +317,7 @@ class ProfileStore:
         profile = self.get()
         return profile.to_prompt_text()
 
+    @store_access
     def clear(self) -> None:
         """清空画像"""
         self._profile = UserProfile(user_id=self.user_id)

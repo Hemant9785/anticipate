@@ -63,25 +63,15 @@ def test_memory_update_agent_deduplicates_and_refreshes_volatile_key():
     assert len(matches)==1 and matches[0]["metadata"]["expires_at"]==expiry2
 
 
-def test_add_facts_merges_near_duplicate_entity_names():
-    class Fact:
-        def __init__(self,entity,attributes): self.entity=entity;self.attributes=dict(attributes)
-        def merge_attributes(self,attrs): self.attributes.update(attrs)
-    class Store:
-        def __init__(self): self.items={}
-        def _normalize_entity_name(self,name): return " ".join(name.casefold().split())
-        def get_all_facts(self): return list(self.items.values())
-        def add_facts_from_extraction(self,items,source_topic=""):
-            for x in items:
-                f=self.items.get(x["entity"])
-                if f:f.merge_attributes(x.get("attributes",{}))
-                else:self.items[x["entity"]]=Fact(x["entity"],x.get("attributes",{}))
-            return len(items)
-    memory=MemorySystem.__new__(MemorySystem);memory._fact_store=Store()
-    memory.add_facts([{"entity":"Goa","attributes":{"place":"India"}}])
-    memory.add_facts([{"entity":"Goa trip","attributes":{"date":"December"}}])
-    assert len(memory.get_all_facts())==1
-    assert memory.get_all_facts()[0].attributes=={"place":"India","date":"December"}
+def test_add_facts_keeps_partial_names_separate(tmp_path):
+    from core.config import StorageConfig
+    from memory.fact_store import FactStore
+    memory=MemorySystem.__new__(MemorySystem)
+    memory._fact_store=FactStore("reader",StorageConfig(data_dir=tmp_path))
+    memory.add_facts([{"entity":"Cedar Lab","entity_type":"organization","attributes":{"room":"A"}}])
+    memory.add_facts([{"entity":"Cedar Lab Annex","entity_type":"organization","attributes":{"room":"B"}}])
+    assert len(memory.get_all_facts())==2
+    assert memory.fact_store.get_fact("Cedar Lab").attributes=={"room":"A"}
 
 
 def test_sufficient_calendar_question_takes_assistant_path_without_tool_plan(tmp_path):
@@ -154,7 +144,8 @@ def test_predictor_has_context_and_pipeline_topk_facts():
     class LLM:
         def __init__(self):self.prompts=[]
         def chat_json(self,messages,**kwargs):
-            self.prompts.append(messages[-1]["content"]);return {"predictions":[]}
+            self.prompts.append(messages[-1]["content"])
+            return {"predictions":[]}
     llm=LLM(); turns=[{"query":"Plan Goa trip with Rohan","answer":"Rohan can join","topic":"Goa trip"}]
     Predictor(llm).run(turns,["Goa trip"],[{"topic":"Older report"}],"Role: traveler")
     prompt=llm.prompts[0]
@@ -173,7 +164,7 @@ def test_predictor_has_context_and_pipeline_topk_facts():
     pipe=AgentPipeline(llm,None,lambda:{},memory=Mem())
     retrieved=pipe._retrieve("Rohan Goa trip")
     facts=retrieved[0]["facts"]
-    assert len(facts)<=8 and {f["entity"] for f in facts}>={"Rohan","Goa trip"}
+    assert len(facts)==14 and {f["entity"] for f in facts}>={"Rohan","Goa trip"}
     assert retrieved[1]["profile"]=="Role: traveler"
 
 

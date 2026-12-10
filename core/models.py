@@ -70,15 +70,31 @@ class UserProfile:
             result[name] = [marked(item) for item in profile_items(value)] if name in PROFILE_LIST_FIELDS else marked(value)
         return result
 
-    def to_prompt_text(self) -> str:
-        """格式化为 Prompt 文本"""
+    def to_prompt_text(self, max_items: int = 8, max_chars: int = 4000) -> str:
+        """Compact general profile. Query context selects needed entries in full."""
         sections = []
+        remaining = max_chars
         for name, value in self.to_prompt_dict().items():
+            values = value if isinstance(value, list) else [value]
             if name == "research_history":
-                value = value[-5:]
-            if value:
-                text = ', '.join(value) if isinstance(value, list) else value
-                sections.append(f"{name.replace('_', ' ').capitalize()}: {text}")
+                values = values[-5:]
+            kept = []
+            label = name.replace('_', ' ').capitalize() + ": "
+            size = len(label)
+            for entry in values:
+                if entry and len(kept) < max_items and size + len(entry) + 2 <= remaining:
+                    kept.append(entry)
+                    size += len(entry) + 2
+            if kept:
+                text = label + ', '.join(kept)
+                sections.append(text)
+                remaining -= len(text) + 1
+            if sum(bool(entry) for entry in values) > len(kept):
+                # This is a view only: storage and to_prompt_dict remain complete.
+                notice = f"{name}: additional entries available in query memory"
+                if len(notice) + 1 <= remaining:
+                    sections.append(notice)
+                    remaining -= len(notice) + 1
         return "\n".join(sections) if sections else "No user profile information available"
 
     def to_dict(self) -> Dict[str, Any]:
