@@ -5,6 +5,7 @@
 支持检测用户调研意图并启动深度调研。
 """
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -877,6 +878,7 @@ If the topic cannot be extracted, return:
         try:
             # 调用 LLM 进行增量提取
             prompt = Prompts.INCREMENTAL_PROFILE_EXTRACTION.format(
+                current_profile=json.dumps(self.memory.get_user_profile().to_prompt_dict(), ensure_ascii=False),
                 topic=topic,
                 running_summary=running_summary if running_summary else "(No prior summary; this is the first interaction on this topic.)",
                 user_query=user_query,
@@ -895,18 +897,15 @@ If the topic cannot be extracted, return:
             # 更新用户画像
             profile_updates = result.get("profile_updates", {})
             if profile_updates:
-                # 过滤空值
-                filtered_updates = {
-                    k: v for k, v in profile_updates.items()
-                    if v is not None and v != [] and v != ""
-                }
-                if filtered_updates:
+                try:
                     self.memory.submit_update(MemoryUpdateRequest(
                         update_type=UpdateType.UPDATE_PROFILE,
                         source="incremental_extraction",
                         user_id=self.memory.user_id,
-                        data=filtered_updates,
+                        data=profile_updates,
                     ))
+                except Exception as e:
+                    print(f"[ChatHandler] Profile update failed: {e}")
 
             # 提取情感信息
             user_sentiment = result.get("user_sentiment", {})
@@ -1022,6 +1021,7 @@ If the topic cannot be extracted, return:
 
             # 2. 提取用户画像更新
             profile_prompt = Prompts.PROFILE_EXTRACTION.format(
+                current_profile=json.dumps(self.memory.get_user_profile().to_prompt_dict(), ensure_ascii=False),
                 conversation=messages_text,
             )
 

@@ -1988,7 +1988,7 @@
         "memory"
       ],
       "summary": "Extracts profile updates, explicit facts and a running summary.",
-      "details": "Uses the original incremental template with current topic, prior summary, query and answer head. Profile and facts retain their existing store merge behavior.",
+      "details": "Uses the original incremental template with user-facing profile fields and inline inferred markers, topic, prior summary, query and answer head. Only user-supported durable changes belong in the profile; one-off requests remain conversational context. Profile update failures do not discard extracted facts.",
       "origin": "adapted",
       "uses_llm": true,
       "llm_calls": "1 chat_json if memory available; up to 2 requests after repair",
@@ -2006,6 +2006,10 @@
             {
               "name": "topic",
               "from": "New/returning/current topic or General"
+            },
+            {
+              "name": "current_profile",
+              "from": "JSON from memory.get_user_profile().to_prompt_dict(): user-facing fields with inline inferred markers; bookkeeping and evidence quotes excluded"
             },
             {
               "name": "running_summary",
@@ -2071,14 +2075,54 @@
             "func": "ProfileStore.update",
             "lines": "auto"
           },
-          "explains": "Nonempty role/age/location replace; list fields append distinct values.",
+          "explains": "Legacy nonempty strings set scalars and append lists. Explicit append/replace/remove/clear operations support corrections and retractions. Confidence/source persist with values; inferred changes cannot replace confirmed scalars or retract confirmed list entries.",
           "limits": [
-            "No profile freshness/provenance filtering."
+            "Meaning and evidence are judged by the extraction model; legacy writes without evidence remain supported."
+          ]
+        },
+        {
+          "title": "Profile update validation",
+          "kind": "validation",
+          "ref": {
+            "file": "memory/profile_store.py",
+            "func": "ProfileStore._validate_values",
+            "lines": "auto"
+          },
+          "explains": "Validates field operations, scalar/list entry types and supplied evidence independently. Skips malformed fields and entries while applying valid siblings; an all-invalid replacement cannot clear existing data.",
+          "limits": [
+            "Single-string list updates remain supported for legacy callers."
+          ]
+        },
+        {
+          "title": "Profile canonical entries",
+          "kind": "heuristic",
+          "ref": {
+            "file": "memory/profile_store.py",
+            "func": "_deduplicate",
+            "lines": "auto"
+          },
+          "explains": "Normalizes only case, unicode form, whitespace and trailing punctuation; preserves word order, internal punctuation and meaningful qualifiers on updates and legacy loading.",
+          "limits": [
+            "True synonyms require model-issued replacement; code does not interpret meaning."
+          ]
+        },
+        {
+          "title": "Legacy profile loading",
+          "kind": "validation",
+          "ref": {
+            "file": "core/models.py",
+            "func": "UserProfile.from_dict",
+            "lines": "auto"
+          },
+          "explains": "Exposes usable typed profile values and preserves malformed original fields in legacy_invalid_fields during subsequent saves.",
+          "limits": [
+            "Malformed entries are preserved as data, but excluded from profile prompt text."
           ]
         }
       ],
       "reads": [
-        "conversations"
+        "conversations",
+        "profile_store"
       ],
       "writes": [
         "profile_store",
@@ -2098,7 +2142,8 @@
             "topic": "Goa trip",
             "running_summary": "(No prior summary.)",
             "user_query": "Plan Goa trip with Rohan",
-            "assistant_response": "Rohan can join"
+            "assistant_response": "Rohan can join",
+            "current_profile": "{\"interests\": [\"Birdwatching\"]}"
           },
           "explain": "Representative values based on runtime source and repository test fixtures."
         },
@@ -8633,6 +8678,18 @@
       ],
       "when": "when applicable",
       "carries": "write suggest_tables"
+    },
+    {
+      "id": "profile_store--profile",
+      "from": "profile_store",
+      "to": "profile",
+        "label": "read user-facing profile with inferred markers",
+      "flows": [
+        "chat",
+        "memory"
+      ],
+      "when": "before incremental extraction",
+      "carries": "current_profile JSON"
     }
   ],
   "settings": [

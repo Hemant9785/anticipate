@@ -5,11 +5,31 @@
 """
 
 import json
+from copy import deepcopy
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.config import StorageConfig
-from core.models import UserProfile
+from core.models import (
+    PROFILE_LIST_FIELDS, PROFILE_SCALAR_FIELDS, UserProfile,
+    canonical_profile_text as _canonical_text,
+)
+
+
+def _entry_key(value: str) -> str:
+    # Word order and synonyms carry meaning; only the model may consolidate them.
+    return _canonical_text(value).casefold()
+
+
+def _deduplicate(items: List[str]) -> List[str]:
+    result, seen = [], set()
+    for item in items:
+        text = _canonical_text(item)
+        key = _entry_key(text)
+        if key and key not in seen:
+            result.append(text)
+            seen.add(key)
+    return result
 
 
 class ProfileStore:
@@ -43,6 +63,8 @@ class ProfileStore:
                 with open(self.file_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self._profile = UserProfile.from_dict(data)
+                    for name in PROFILE_LIST_FIELDS:
+                        setattr(self._profile, name, _deduplicate(getattr(self._profile, name)))
             except (json.JSONDecodeError, KeyError) as e:
                 print(f"[ProfileStore] 加载画像失败: {e}")
                 self._profile = None
@@ -75,69 +97,124 @@ class ProfileStore:
         Args:
             profile: 要保存的画像
         """
-        self._profile = profile
+        for name in PROFILE_SCALAR_FIELDS:
+            if not isinstance(getattr(profile, name), str):
+                raise ValueError(f"{name} must be a string")
+        for name in PROFILE_LIST_FIELDS:
+            value = getattr(profile, name)
+            if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+                raise ValueError(f"{name} must contain only nonempty strings")
+        self._profile = deepcopy(profile)
+        for name in PROFILE_LIST_FIELDS:
+            setattr(self._profile, name, _deduplicate(getattr(self._profile, name)))
         self._profile.updated_at = datetime.now().isoformat()
         self._save()
 
+    @staticmethod
+    def _validate_values(updates: Dict[str, Any]) -> Dict[str, dict]:
+        """Keep valid fields/entries from extractor output; never persist malformed data."""
+        if not isinstance(updates, dict):
+            raise ValueError("Profile updates must be an object")
+        operations = {}
+        for name, raw in updates.items():
+            if name not in PROFILE_SCALAR_FIELDS + PROFILE_LIST_FIELDS:
+                continue
+            is_list = name in PROFILE_LIST_FIELDS
+            explicit = isinstance(raw, dict)
+            change = dict(raw) if explicit else {"op": "append" if is_list else "replace", "value": raw}
+            if not explicit and (raw is None or raw == "" or raw == []):
+                continue  # Legacy empty values still mean no change.
+            if set(change) - {"op", "value", "confidence", "source"}:
+                continue
+            op = change.get("op")
+            if not isinstance(op, str) or op not in {"append", "replace", "remove", "clear"} or (op == "append" and not is_list):
+                continue
+            if "confidence" in change or "source" in change:
+                if change.get("confidence") not in ("confirmed", "inferred") or not isinstance(change.get("source"), str) or not change["source"].strip():
+                    continue
+            value = change.get("value")
+            if op == "clear":
+                if value is not None:
+                    continue
+            elif is_list:
+                if isinstance(value, str):
+                    value = [value]  # Existing callers may append a single string.
+                if not isinstance(value, list):
+                    continue
+                cleaned = _deduplicate([item for item in value if isinstance(item, str) and item.strip()])
+                if value and not cleaned:
+                    continue  # An invalid replacement must not accidentally clear a field.
+                value = cleaned
+            elif not isinstance(value, str):
+                continue
+            elif op == "remove" and not value.strip():
+                continue
+            else:
+                value = value.strip()
+            operations[name] = {**change, "value": value}
+        return operations
+
     def update(self, updates: Dict[str, Any]) -> UserProfile:
+        """Legacy strings/lists append or set; field objects support append/replace/remove/clear.
+
+        Example: {"goals": {"op": "remove", "value": ["old goal"]}}.
+        Extractors also provide confidence (confirmed/inferred) and source (user evidence).
         """
-        增量更新用户画像。
-
-        对于列表类型字段（interests, goals, etc.），会追加新值（去重）。
-        对于字符串类型字段（role, age, location），会替换。
-
-        Args:
-            updates: 要更新的字段
-                - role: str (替换)
-                - age: str (替换)
-                - location: str (替换)
-                - interests: List[str] (追加)
-                - goals: List[str] (追加)
-                - challenges: List[str] (追加)
-                - traits: List[str] (追加)
-                - communication_style: List[str] (追加)
-
-        Returns:
-            更新后的画像
-        """
-        profile = self.get()
-
-        # 字符串字段：替换
-        if "role" in updates and updates["role"]:
-            profile.role = updates["role"]
-
-        if "age" in updates and updates["age"]:
-            profile.age = updates["age"]
-
-        if "location" in updates and updates["location"]:
-            profile.location = updates["location"]
-
-        # 列表字段：追加（去重）
-        list_fields = [
-            "interests",
-            "goals",
-            "challenges",
-            "traits",
-            "communication_style",
-            "research_history",
-        ]
-
-        for field in list_fields:
-            if field in updates and updates[field]:
-                current_list = getattr(profile, field, [])
-                new_items = updates[field]
-                if isinstance(new_items, list):
-                    for item in new_items:
-                        if item and item not in current_list:
-                            current_list.append(item)
-                elif isinstance(new_items, str):
-                    if new_items not in current_list:
-                        current_list.append(new_items)
-
+        operations = self._validate_values(updates)
+        if not operations:
+            return self.get()
+        profile = deepcopy(self.get())
+        for name, change in operations.items():
+            op, value = change["op"], change["value"]
+            is_list = name in PROFILE_LIST_FIELDS
+            current = getattr(profile, name)
+            old_values = current if is_list else [current]
+            records = profile.profile_evidence.get(name, [])
+            records = [r for r in records if isinstance(r, dict) and isinstance(r.get("value"), str)] if isinstance(records, list) else []
+            if change.get("confidence") == "inferred" and op != "append":
+                # Values without evidence are legacy confirmed information.
+                inferred_keys = {_entry_key(r["value"]) for r in records if r.get("confidence") == "inferred"}
+                confirmed_keys = {_entry_key(v) for v in old_values if v} - inferred_keys
+                replacement_keys = {_entry_key(v) for v in value} if is_list and op == "replace" else set()
+                protected = bool(confirmed_keys - replacement_keys) if is_list else bool(confirmed_keys)
+                if op != "replace" or protected:
+                    continue
+            if is_list:
+                current = _deduplicate(current)
+                if op == "append":
+                    new_value = _deduplicate(current + value)
+                elif op == "replace":
+                    new_value = value
+                elif op == "remove":
+                    removed = {_entry_key(item) for item in value}
+                    new_value = [item for item in current if _entry_key(item) not in removed]
+                else:
+                    new_value = []
+            else:
+                new_value = "" if op == "clear" or (op == "remove" and _entry_key(current) == _entry_key(value)) else (value if op == "replace" else current)
+            setattr(profile, name, new_value)
+            retained = {_entry_key(item) for item in (new_value if is_list else [new_value]) if item}
+            records = [r for r in records if _entry_key(r["value"]) in retained]
+            if op in {"append", "replace"}:
+                for item in (value if is_list else [value]):
+                    matching = [r for r in records if _entry_key(r["value"]) == _entry_key(item)]
+                    already_confirmed = any(r.get("confidence") == "confirmed" for r in matching) or (not matching and _entry_key(item) in {_entry_key(v) for v in old_values if v})
+                    if change.get("confidence") == "inferred" and already_confirmed:
+                        continue
+                    # A legacy duplicate must not erase evidence already retained.
+                    if "confidence" not in change and matching:
+                        continue
+                    records = [r for r in records if _entry_key(r["value"]) != _entry_key(item)]
+                    if "confidence" in change and item:
+                        canonical = next(v for v in (new_value if is_list else [new_value]) if _entry_key(v) == _entry_key(item))
+                        records.append({"value": canonical, "confidence": change["confidence"], "source": change["source"]})
+            if records:
+                profile.profile_evidence[name] = records
+            else:
+                profile.profile_evidence.pop(name, None)
         profile.updated_at = datetime.now().isoformat()
         self._profile = profile
         self._save()
-
         return profile
 
     def add_interest(self, interest: str) -> None:

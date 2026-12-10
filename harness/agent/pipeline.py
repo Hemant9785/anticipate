@@ -242,10 +242,15 @@ class AgentPipeline:
         try:
             from core.prompts import Prompts
             running=self.memory.get_topic_running_summary(memory_topic)
-            prompt=Prompts.INCREMENTAL_PROFILE_EXTRACTION.format(topic=memory_topic,running_summary=running or "(No prior summary.)",user_query=query,assistant_response=answer[:1000])+"\nNow: "+phone_clock.label()
+            current_profile=self.memory.get_user_profile().to_prompt_dict()
+            prompt=Prompts.INCREMENTAL_PROFILE_EXTRACTION.format(current_profile=json.dumps(current_profile,ensure_ascii=False),topic=memory_topic,running_summary=running or "(No prior summary.)",user_query=query,assistant_response=answer[:1000])+"\nNow: "+phone_clock.label()
             extracted=self.llm.chat_json([{"role":"user","content":prompt}])
             updates=extracted.get("profile_updates",{})
-            if updates:self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.UPDATE_PROFILE,source="harness_incremental_extraction",user_id="asha",data=updates))
+            if updates:
+                try:
+                    self.memory.submit_update(MemoryUpdateRequest(update_type=UpdateType.UPDATE_PROFILE,source="harness_incremental_extraction",user_id="asha",data=updates))
+                except Exception as e:
+                    errors.append("profile: "+repr(e)[:200])
             if extracted.get("extracted_facts"):self.memory.add_facts(extracted["extracted_facts"],source_topic=memory_topic)
         except Exception: extracted={}
         return {"saved":saved,"errors":errors,"extraction":extracted}

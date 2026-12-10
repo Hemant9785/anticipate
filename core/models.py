@@ -8,6 +8,27 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
+import unicodedata
+
+
+PROFILE_SCALAR_FIELDS = ("role", "age", "location")
+PROFILE_LIST_FIELDS = (
+    "interests", "goals", "challenges", "traits", "communication_style", "research_history",
+)
+
+
+def profile_items(value: Any) -> List[str]:
+    """Read usable text without letting malformed legacy entries reach callers."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
+
+
+def canonical_profile_text(value: str) -> str:
+    """Normalize typography, not meaning; retain word order and internal punctuation."""
+    return " ".join(unicodedata.normalize("NFKC", value).split()).rstrip(".!?;,:\u3002\uff01\uff1f\uff1b\uff0c\uff1a").rstrip()
 
 
 # ==================== 用户相关 ====================
@@ -27,35 +48,42 @@ class UserProfile:
     research_history: List[str] = field(default_factory=list)  # 历史调研主题
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    profile_evidence: Dict[str, List[Dict[str, str]]] = field(default_factory=dict)
+    legacy_invalid_fields: Dict[str, Any] = field(default_factory=dict)
+
+    def to_prompt_dict(self) -> Dict[str, Any]:
+        """User-facing fields only, with uncertainty inline instead of bookkeeping."""
+        result = {}
+        for name in PROFILE_SCALAR_FIELDS + PROFILE_LIST_FIELDS:
+            records = self.profile_evidence.get(name, [])
+            inferred = {
+                canonical_profile_text(record["value"]).casefold()
+                for record in records
+                if isinstance(record, dict) and isinstance(record.get("value"), str)
+                and record.get("confidence") == "inferred"
+            } if isinstance(records, list) else set()
+
+            def marked(value):
+                return value + " (inferred)" if canonical_profile_text(value).casefold() in inferred else value
+
+            value = getattr(self, name)
+            result[name] = [marked(item) for item in profile_items(value)] if name in PROFILE_LIST_FIELDS else marked(value)
+        return result
 
     def to_prompt_text(self) -> str:
         """格式化为 Prompt 文本"""
         sections = []
-        if self.role:
-            sections.append(f"Role: {self.role}")
-        if self.age:
-            sections.append(f"Age: {self.age}")
-        if self.location:
-            sections.append(f"Location: {self.location}")
-        if self.interests:
-            sections.append(f"Interests: {', '.join(self.interests)}")
-        if self.goals:
-            sections.append(f"Goals: {', '.join(self.goals)}")
-        if self.challenges:
-            sections.append(f"Challenges: {', '.join(self.challenges)}")
-        if self.traits:
-            sections.append(f"Traits: {', '.join(self.traits)}")
-        if self.communication_style:
-            sections.append(f"Communication style: {', '.join(self.communication_style)}")
-        if self.research_history:
-            # 只显示最近5个调研主题
-            recent_research = self.research_history[-5:]
-            sections.append(f"Research history: {', '.join(recent_research)}")
+        for name, value in self.to_prompt_dict().items():
+            if name == "research_history":
+                value = value[-5:]
+            if value:
+                text = ', '.join(value) if isinstance(value, list) else value
+                sections.append(f"{name.replace('_', ' ').capitalize()}: {text}")
         return "\n".join(sections) if sections else "No user profile information available"
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
-        return {
+        result = {
             "user_id": self.user_id,
             "role": self.role,
             "age": self.age,
@@ -69,23 +97,33 @@ class UserProfile:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
+        if self.profile_evidence:
+            result["profile_evidence"] = self.profile_evidence
+        if self.legacy_invalid_fields:
+            result["legacy_invalid_fields"] = self.legacy_invalid_fields
+        return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "UserProfile":
         """从字典创建"""
+        # Keep malformed old data for round trips, while exposing typed fields.
+        invalid = dict(data.get("legacy_invalid_fields", {})) if isinstance(data.get("legacy_invalid_fields"), dict) else {}
+        values = {}
+        for name in PROFILE_SCALAR_FIELDS + PROFILE_LIST_FIELDS:
+            raw = data.get(name, "" if name in PROFILE_SCALAR_FIELDS else [])
+            if name in PROFILE_SCALAR_FIELDS:
+                values[name] = raw if isinstance(raw, str) else ""
+            else:
+                values[name] = profile_items(raw)
+            if raw != values[name]:
+                invalid[name] = raw
         return cls(
             user_id=data.get("user_id", ""),
-            role=data.get("role", ""),
-            age=data.get("age", ""),
-            location=data.get("location", ""),
-            interests=data.get("interests", []),
-            goals=data.get("goals", []),
-            challenges=data.get("challenges", []),
-            traits=data.get("traits", []),
-            communication_style=data.get("communication_style", []),
-            research_history=data.get("research_history", []),
+            **values,
             created_at=data.get("created_at", datetime.now().isoformat()),
             updated_at=data.get("updated_at", datetime.now().isoformat()),
+            profile_evidence=data.get("profile_evidence", {}) if isinstance(data.get("profile_evidence"), dict) else {},
+            legacy_invalid_fields=invalid,
         )
 
     def add_research_topic(self, topic: str) -> None:
