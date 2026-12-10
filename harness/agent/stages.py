@@ -82,10 +82,14 @@ class ToolPlanner:
         prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False),"tools":catalog},ensure_ascii=False)
         try:
             result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
-            if not isinstance(result,dict) or not isinstance(result.get("steps"),list) or len(result["steps"])>5:
+            if not isinstance(result,dict) or not isinstance(result.get("steps"),list):
                 raise ValueError("Plan steps must be an array of at most five objects")
+            steps=result["steps"]
+            # Small models leave stray words in the array; they are not steps. Every real step is still checked.
+            if any(isinstance(step,dict) for step in steps): steps=[step for step in steps if not isinstance(step,str)]
+            if len(steps)>5: raise ValueError("Plan steps must be an array of at most five objects")
             valid=[]; seen_ids=set()
-            for step in result["steps"]:
+            for step in steps:
                 if not isinstance(step,dict): raise ValueError("Plan step must be an object")
                 sid=step.get("id")
                 if not isinstance(sid,str) or not re.fullmatch(r"s\w+",sid) or sid in seen_ids:
@@ -127,17 +131,40 @@ def _argument_strings(value):
         for item in value: yield from _argument_strings(item)
 
 
+def _only_match(node, field):
+    """The single value stored under `field` anywhere in a result; None if absent or ambiguous.
+
+    "<thing>_id" also names an item's "id". Two or more items are never guessed between.
+    """
+    keys = {field, "id"} if field.endswith("_id") else {field}
+    found = []
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in keys and item not in (None, "") and not isinstance(item, (dict, list)):
+                    found.append(item)
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+    walk(node)
+    return found[0] if len(found) == 1 else None
+
+
 def substitute_refs(value, outputs, unresolved=None):
-    """Resolve exact output paths only; a missing index must never select another item."""
+    """Resolve exact paths, or a field that occurs exactly once; never choose between items."""
     if isinstance(value,dict): return {k:substitute_refs(v,outputs,unresolved) for k,v in value.items()}
     if isinstance(value,list): return [substitute_refs(v,outputs,unresolved) for v in value]
     if isinstance(value,str):
         def repl(match):
-            root=outputs.get(match.group(1),{})
-            for key in match.group(2).split("."):
+            base=root=outputs.get(match.group(1),{}); path=match.group(2).split(".")
+            for key in path:
                 if isinstance(root,dict): root=root.get(key)
                 elif isinstance(root,list) and key.isdigit() and int(key)<len(root): root=root[int(key)]
                 else: root=None
+            # An explicit index names one particular item, so it gets no fallback.
+            if root in (None,"") and not any(key.isdigit() for key in path): root=_only_match(base,path[-1])
             if root in (None,""):
                 if unresolved is not None: unresolved.append(match.group(0))
                 else: raise ValueError("Unresolved reference: "+match.group(0))

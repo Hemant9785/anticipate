@@ -1593,9 +1593,9 @@
             "func": "AgentPipeline.run",
             "lines": "auto"
           },
-          "explains": "Adds phone time to all three prompts. Sufficient and nonempty-tool paths append one queued By the way summary.",
+          "explains": "Adds phone time to all three prompts. Every answer path appends all consumed queued summaries and uses selected profile evidence or an explicit unknown profile.",
           "limits": [
-            "Empty-plan path omits inline_suffix even though take_inline may already mark delivered. Generation can still hallucinate."
+            "Generation can still hallucinate."
           ]
         }
       ],
@@ -2738,8 +2738,8 @@
       "flows": [
         "idle"
       ],
-      "summary": "Drops invalid, unsafe, low-confidence or already-known needs.",
-      "details": "Returns at most three candidates before evaluation; time-window queue dedupe is separate.",
+      "summary": "Drops invalid, unsafe, low-confidence or freshly covered requests.",
+      "details": "Returns at most three candidates. Only fresh completed web research with identical structured tool arguments proves coverage; topic mentions do not. Queue dedupe remains separate.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -2747,16 +2747,29 @@
       "prompts": [],
       "rules": [
         {
-          "title": "Confidence, overlap, known-text and first-three rules",
+          "title": "Confidence, interaction overlap, coverage and first-three rules",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/idle.py",
             "func": "Prefilter.run",
             "lines": "auto"
           },
-          "explains": "Drops confidence<0.4, private web overlaps, duplicate case-folded topics, query token overlap>80% with recent turns, or topic substrings in knowledge strings longer than twelve characters.",
+          "explains": "Drops confidence<0.4, private web overlaps, duplicate topics, recent interaction overlap, or fresh completed research covering the exact request.",
           "limits": [
-            "Token/substring rules can miss paraphrases or suppress useful related needs."
+            "Recent-interaction token overlap remains approximate; exact request coverage can miss equivalent paraphrases."
+          ]
+        },
+        {
+          "title": "Timestamped request coverage",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/idle.py",
+            "func": "Prefilter.covers",
+            "lines": "auto"
+          },
+          "explains": "Requires exact tool/argument coverage and created_at <= mock now < expires_at. Legacy reports without coverage do not suppress research. App reports do not prove current phone state.",
+          "limits": [
+            "Coverage is conservative and does not compare semantic paraphrases."
           ]
         }
       ],
@@ -3667,9 +3680,9 @@
             "func": "IdlePipeline.take_inline",
             "lines": "auto"
           },
-          "explains": "Lowercase whitespace words longer than three characters overlap a queued topic; marks every fresh matched row delivered.",
+          "explains": "Lowercase whitespace words longer than three characters overlap queued topics. One SQLite transaction claims all fresh matches; the answer renders each summary.",
           "limits": [
-            "Punctuation not stripped; chat appends only the first matched summary."
+            "Existing token matching can miss related wording; a failed chat after claiming reports can still consume them."
           ]
         },
         {
@@ -4225,7 +4238,7 @@
         "controls"
       ],
       "summary": "Loads and saves live model, approval, idle and suggestion settings.",
-      "details": "Persisted keys override server.DEFAULT. Suggestion retrieval rebuilds its index when embedding_model changes; cache keys also include catalog content.",
+      "details": "Settings are strictly validated. Saving retries failed memory initialization; embedding endpoint/model changes re-embed copied documents in a new space, preserve previous vectors and publish a manifest after success.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -4282,6 +4295,45 @@
           "explains": "Form exposes model settings, suggestion enable checkbox, topic return threshold and top-k. Muted combinations have Undo. Numeric fields convert with Number and reject out-of-range/noninteger values.",
           "limits": [
             "Other suggestion budgets and length caps are configurable through the API."
+          ]
+        },
+        {
+          "title": "Memory retry on save",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "put_settings",
+            "lines": "auto"
+          },
+          "explains": "When memory is unavailable or the embedding configuration changes, save and retry under the maintenance barrier, then refresh hook references.",
+          "limits": [
+            "Unavailable embeddings keep memory unavailable with a visible error."
+          ]
+        },
+        {
+          "title": "Embedding space migration",
+          "kind": "heuristic",
+          "ref": {
+            "file": "memory/vector_store.py",
+            "func": "VectorStore._open_embedding_space",
+            "lines": "auto"
+          },
+          "explains": "Re-embeds all three collections into a new space without querying or deleting old vectors. Atomically publishes the active manifest after every collection succeeds.",
+          "limits": [
+            "Retained spaces use disk; failed copies remain unselected."
+          ]
+        },
+        {
+          "title": "Phone initialization marker",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/apps/store.py",
+            "func": "PhoneStore.__init__",
+            "lines": "auto"
+          },
+          "explains": "Seeds only a newly created items table in its initialization transaction. Existing legacy databases receive a marker without seeding.",
+          "limits": [
+            "An existing empty database intentionally remains empty until explicit reset."
           ]
         }
       ],
@@ -4485,7 +4537,7 @@
         "idle"
       ],
       "summary": "Shares phone time across prompts, apps, freshness and nudges.",
-      "details": "PhoneClock adds an in-memory offset to local real time. Clock endpoints check due alarms/reminders and timeout drafts; original store internals can still stamp real time.",
+      "details": "PhoneClock adds an in-memory offset to local real time. A one-second local worker and clock endpoints check alarm/reminder occurrences. Startup skips overdue items; jumps emit at most one occurrence per item.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -4506,16 +4558,16 @@
           ]
         },
         {
-          "title": "Due notification heuristic",
+          "title": "Persisted occurrence checks",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/server.py",
-            "func": "check_due",
+            "file": "harness/agent/due.py",
+            "func": "DueScheduler.check",
             "lines": "auto"
           },
-          "explains": "Reminder ISO due time or alarm HH:MM today; due<=now fires each item ID once per process.",
+          "explains": "Only enabled alarms and open reminders fire. Daily, weekday, weekend and one-shot alarms use occurrences; state survives restart and ordinary ticks avoid writes.",
           "limits": [
-            "Ignores reminder status, alarm enabled/repeat; no daily rescheduling after first fire."
+            "Notifications are in process memory; a crash after persisting an occurrence can lose its notification."
           ]
         },
         {
@@ -4529,6 +4581,19 @@
           "explains": "Accepts integer hours/days/minutes, then due checks and nudges.",
           "limits": [
             "Other units ignored."
+          ]
+        },
+        {
+          "title": "Periodic task lifecycle",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "due_worker",
+            "lines": "auto"
+          },
+          "explains": "Checks every real second using phone time, pauses during maintenance and is cancelled and awaited on shutdown.",
+          "limits": [
+            "A busy server loop can delay a check."
           ]
         }
       ],
@@ -4608,7 +4673,7 @@
           },
           "explains": "Lists idle/loop/proposal tables plus current suggestion topic, feedback, keys, log and meta tables.",
           "limits": [
-            "Server clears notifications/fired IDs separately."
+            "Server clears notifications and rebases occurrence checks separately."
           ]
         },
         {
@@ -4647,7 +4712,7 @@
           },
           "explains": "Deletes agent tables and meta.recent_turns; resets idle turns/deliveries/trace/last_run_at.",
           "limits": [
-            "A running idle stage can still be unwinding."
+            "The server waits for the idle cycle before invoking this helper."
           ]
         },
         {
@@ -4658,22 +4723,22 @@
             "func": "data_clear",
             "lines": "auto"
           },
-          "explains": "Rejects active chat/approval; requests idle cancel; resets clock before fresh seed; clears suggestion generation and notifications.",
+          "explains": "Uses a shared maintenance barrier, rejects active or queued chats/approvals, cancels and awaits idle completion before clearing; resets the clock before fresh seed.",
           "limits": [
-            "Does not await completion of an in-flight idle stage."
+            "Waits for an in-flight synchronous operation to return."
           ]
         },
         {
-          "title": "Legacy /api/reset differences",
+          "title": "Legacy reset shares guards",
           "kind": "heuristic",
           "ref": {
             "file": "harness/server.py",
             "func": "reset",
             "lines": "auto"
           },
-          "explains": "Reseeds apps, clears five workflow tables and suggestions, resets selected lists/notifications.",
+          "explains": "Delegates to phone_seed scoped clearing with the same maintenance barrier and dependent state cleanup.",
           "limits": [
-            "Does not clear memory/sessions/persisted recent_turns/clock/idle.last_run_at."
+            "Preserves memory, chat and clock; clears recent turns and idle run state."
           ]
         },
         {
@@ -4687,6 +4752,19 @@
           "explains": "Confirms clear scopes, resets session/chips/read-state/notification cursor and refreshes views.",
           "limits": [
             "Browser local reset differs from server store clearing."
+          ]
+        },
+        {
+          "title": "Maintenance ownership",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "maintenance_barrier",
+            "lines": "auto"
+          },
+          "explains": "Blocks new chat/idle work and waits until the idle cycle can no longer write.",
+          "limits": [
+            "A stalled external request delays completion."
           ]
         }
       ],
@@ -6257,8 +6335,8 @@
     },
     {
       "id": "notifications",
-      "label": "Notification list + fired IDs",
-      "desc": "In-process buffer and due item IDs; not SQLite."
+      "label": "Notification list + occurrence metadata",
+      "desc": "Notifications are in process memory; due signatures and occurrence timestamps persist in phone meta."
     },
     {
       "id": "pending_confirmations",
@@ -8787,7 +8865,7 @@
     {
       "key": "embedding_model",
       "default": "nomic-embed-text",
-      "meaning": "Embedding model; changing it does not invalidate the suggestion cache.",
+      "meaning": "Embedding model; memory switches to re-embedded copies and suggestion retrieval refreshes its model-keyed cache.",
       "ref": {
         "file": "harness/server.py",
         "name": "DEFAULT",
@@ -9220,7 +9298,7 @@
         {
           "node": "prefilter",
           "title": "Remove unsuitable ideas",
-          "what": "Rules remove unsafe, invalid, low confidence or already known needs."
+          "what": "Rules remove unsafe, invalid, low confidence or fresh fully covered requests."
         },
         {
           "node": "evaluator",

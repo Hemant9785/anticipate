@@ -77,11 +77,30 @@ class Prefilter:
                 topic=c["topic"].strip(); ct=toks(c["query"])
                 if topic.casefold() in seen: reason="Duplicate candidate"
                 elif any(ct and len(ct & toks(x))/len(ct)>.8 for x in prior): reason="Already in recent interactions"
-                elif any(topic.casefold() in k.casefold() for k in knowledge if len(k)>12): reason="Already known"
+                elif any(self.covers(c, record) for record in history): reason="Fresh research covers this request"
             if reason:
                 self.dropped.append({"candidate":c,"reason":reason}); continue
             out.append(c); seen.add(topic.casefold())
         return out[:3]
+
+    @staticmethod
+    def covers(candidate, record):
+        """Only a timestamped, successfully completed tool request proves coverage.
+
+        Topic mentions and legacy reports without provenance prove nothing.
+        Exact structured arguments are deliberately conservative about coverage.
+        """
+        # App data can change inside its TTL; mutations retire memory snapshots,
+        # whereas research reports are retained as history.
+        if candidate["tool"] != "web_search":return False
+        if not isinstance(record,dict) or record.get("coverage") != {"tool":candidate["tool"],"args":candidate["args"]}:
+            return False
+        try:
+            now=phone_clock.now()
+            created=datetime.fromisoformat(record["created_at"])
+            expires=datetime.fromisoformat(record["expires_at"])
+            return created <= now < expires
+        except (KeyError,TypeError,ValueError):return False
 class Evaluator:
     def __init__(self,llm):self.llm=llm
     def run(self,c,knowledge,history,profile):
@@ -143,6 +162,7 @@ class PrefetchExecutor:
             summary=ReportGeneratorAgent(Config().agents.report_generator,adapter).run(c.get("topic", ""),sources,profile)
             source_urls=[{"title":x.title,"url":x.url} for x in sources]
             result={"ok":True,"results":[x for x in results if x.get("ok")],"source_ref":source_urls,"private":False,"data_class":"public","egress_drops":dropped}
+            complete=bool(sources) and len(results)==len(query_items) and all(x.get("ok") is True for x in results) and not dropped
             source_id="|".join(x.url for x in sources[:4]) or c.get("topic", "")
         else:
             self.check()
@@ -157,8 +177,10 @@ class PrefetchExecutor:
                 except Exception:pass
             source_id=result.get("source_ref",tool)
             source_urls=[source_id]
+            complete=True
         self.check()
-        report={"id":uuid.uuid4().hex,"topic":c.get("topic"),"summary":summary,"sources":source_urls,"created_at":phone_clock.iso(),"app":REGISTRY[tool]["app"],"data_class":REGISTRY[tool]["data_class"]}
+        report={"id":uuid.uuid4().hex,"topic":c.get("topic"),"summary":summary,"sources":source_urls,"created_at":phone_clock.iso(),"app":REGISTRY[tool]["app"],"data_class":REGISTRY[tool]["data_class"],
+                "coverage":{"tool":tool,"args":args} if complete else None,"expires_at":(phone_clock.now()+timedelta(seconds=REGISTRY[tool]["freshness_seconds"])).isoformat()}
         if self.memory:
             try:
                 from .observations import snapshots
@@ -187,6 +209,7 @@ class IdlePipeline:
         self.llm,self.store,self.pipeline,self.settings_provider,self.notify=llm,store,pipeline,settings_provider,notify
         self.running=False;self.cancel_requested=False;self.last_trace=[];self.last_run_at=None;self.interactions=[];self.deliveries=[];self.last_activity=phone_clock.now()
         self.queue=Queue(store);self.queue.recover()
+        self._stopped=asyncio.Event();self._stopped.set()
         global _clock_janitor
         _clock_janitor=self._sweep_expired
         _install_clock_janitor()
@@ -204,12 +227,14 @@ class IdlePipeline:
             return retire_volatile(memory,now=phone_clock.now())
         except Exception:return 0
     async def run(self):
+        if llm_coordinator.maintenance_active:return {"ok":False,"error":"Data maintenance in progress"}
         if self.running:return {"ok":False,"error":"Idle run already active"}
+        self._stopped.clear()
         self.running=True;self.cancel_requested=False;trace=[];self.last_trace=trace
         settings=self.settings_provider(); reports=[]; processed=0; current=None
         max_items=max(1,int(settings.get("idle_max_items",2)))
         def check():
-            if self.cancel_requested:raise IdlePause("Cancelled")
+            if self.cancel_requested or llm_coordinator.maintenance_active:raise IdlePause("Cancelled")
             if llm_coordinator.chat_active or llm_coordinator.user_event.is_set():raise IdlePause("Chat active")
         model=CycleLLM(self.llm,check,max(0,int(settings.get("idle_max_llm_calls",12))))
         def stage(name,inp,fn):
@@ -328,6 +353,9 @@ class IdlePipeline:
             return {"ok":False,"paused":True,"trace":trace,"reports":reports,"llm_calls":model.calls}
         finally:
             self.last_run_at=phone_clock.iso();self.running=False
+            self._stopped.set()
+    async def wait_stopped(self):
+        await self._stopped.wait()
     def history(self):return self.interactions[-5:]
     def research_history(self):
         with self.store._conn() as db:return [json.loads(x[0]) for x in db.execute("SELECT data FROM prediction_report ORDER BY rowid DESC LIMIT 20").fetchall()]
@@ -344,10 +372,12 @@ class IdlePipeline:
 
     def take_inline(self,query):
         tokens={x.lower() for x in query.split() if len(x)>3};out=[]
-        with self.store._conn() as db:rows=db.execute("SELECT id,data FROM idle_delivery ORDER BY rowid").fetchall()
-        for ident,raw in rows:
-            d=json.loads(raw);overlap=tokens & {x.lower() for x in d.get("topic","").split() if len(x)>3}
-            if d.get("decision")=="queue" and not d.get("delivered_at") and overlap and self._still_fresh(d):
-                d["delivered_at"]=phone_clock.iso();out.append(d)
-                with self.store._conn() as db:db.execute("UPDATE idle_delivery SET data=? WHERE id=?",(json.dumps(d),ident))
+        with self.store._conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows=db.execute("SELECT id,data FROM idle_delivery ORDER BY rowid").fetchall()
+            for ident,raw in rows:
+                d=json.loads(raw);overlap=tokens & {x.lower() for x in d.get("topic","").split() if len(x)>3}
+                if d.get("decision")=="queue" and not d.get("delivered_at") and overlap and self._still_fresh(d):
+                    d["delivered_at"]=phone_clock.iso();out.append(d)
+                    db.execute("UPDATE idle_delivery SET data=? WHERE id=?",(json.dumps(d),ident))
         return out

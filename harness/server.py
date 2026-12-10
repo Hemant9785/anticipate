@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -19,10 +19,11 @@ from harness.agent.registry import REGISTRY
 from harness.apps.store import PhoneStore
 from harness.clock import phone_clock
 from harness.agent.idle import IdlePipeline
-from harness.agent.llm import llm_coordinator
+from harness.agent.llm import llm_coordinator, finish_thread
 from harness.agent.loops import rows,put
 from harness.agent.watcher import check_timeouts
 from harness.agent import maintenance
+from harness.agent.due import DueScheduler
 from harness.suggest.service import SuggestService
 from harness.settings import validate_settings
 
@@ -49,7 +50,9 @@ llm=OllamaLLM(load_settings)
 pipeline=AgentPipeline(llm,store,load_settings)
 app=FastAPI(title="ProAct Phone Harness")
 app.mount("/ui",StaticFiles(directory=str(BASE/"ui"),html=True),name="ui")
-pending={}; notifications=[]; fired_ids=set(); last_clock=phone_clock.iso()
+pending={}; notifications=[]
+due_scheduler=DueScheduler(store,lambda n:notifications.append(n))
+worker_tasks=[]
 idle=IdlePipeline(llm,store,pipeline,load_settings,lambda n:notifications.append(n))
 from harness.agent import hooks
 hooks.configure(store,llm,lambda n:notifications.append(n),idle,pipeline.memory)
@@ -82,6 +85,7 @@ def track_activity():
 async def idle_worker():
     while True:
         await asyncio.sleep(2)
+        if llm_coordinator.maintenance_active:continue
         check_timeouts(store,lambda n:notifications.append(n))
         hooks.sync_staging_pointers()
         settings=load_settings()
@@ -93,8 +97,33 @@ async def idle_worker():
 @app.on_event("startup")
 async def start_idle_worker():
     service=get_suggest_service()
-    asyncio.create_task(service.warm())
-    asyncio.create_task(idle_worker())
+    due_scheduler.rebase()
+    worker_tasks.extend([asyncio.create_task(service.warm()),asyncio.create_task(idle_worker()),asyncio.create_task(due_worker())])
+
+async def due_worker():
+    while True:
+        await asyncio.sleep(1)
+        if not llm_coordinator.maintenance_active:
+            try:check_due()
+            except Exception:logger.exception("Due check failed")
+
+@app.on_event("shutdown")
+async def stop_workers():
+    tasks=list(worker_tasks);worker_tasks.clear()
+    for task in tasks:task.cancel()
+    await asyncio.gather(*tasks,return_exceptions=True)
+
+@asynccontextmanager
+async def maintenance_barrier():
+    if llm_coordinator.maintenance_active:raise HTTPException(409,"Data maintenance in progress")
+    if llm_coordinator.chat_active or pending:raise HTTPException(409,"A chat turn is running; wait for it to finish")
+    llm_coordinator.maintenance_active=True
+    try:
+        idle.cancel_requested=True
+        await idle.wait_stopped()
+        yield
+    finally:
+        llm_coordinator.maintenance_active=False
 
 class ConfirmBody(BaseModel):
     decision:str
@@ -108,7 +137,7 @@ class IncomingBody(BaseModel):
 def root():return FileResponse(BASE/"ui"/"index.html")
 
 @app.get("/api/settings")
-def get_settings():return {**load_settings(),"status":ollama_status(),"embedding_warning":getattr(pipeline.memory,"embedding_warning","") if pipeline.memory else "Memory stores unavailable"}
+def get_settings():return {**load_settings(),"status":ollama_status(),"embedding_warning":getattr(pipeline.memory,"embedding_warning","") if pipeline.memory else getattr(pipeline,"memory_error","Memory stores unavailable")}
 
 def ollama_status():
     s=load_settings()
@@ -122,10 +151,18 @@ def ollama_status():
     return {"reachable":False,"model_available":False,"warning":"Ollama not reachable"}
 
 @app.put("/api/settings")
-def put_settings(data:dict):
-    try: saved=save_settings(data)
+async def put_settings(data:dict):
+    before=load_settings()
+    try: saved=validate_settings(data,DEFAULT,current=before)
     except ValueError as exc: raise HTTPException(400,str(exc)) from exc
-    return {**saved,"status":ollama_status()}
+    retry=hasattr(pipeline,"retry_memory") and (pipeline.memory is None or any(saved[k]!=before[k] for k in ("endpoint","embedding_model")))
+    if retry:
+        async with maintenance_barrier():
+            save_settings(data)
+            try:await finish_thread(pipeline.retry_memory)
+            finally:hooks.configure(store,llm,lambda n:notifications.append(n),idle,pipeline.memory)
+    else:save_settings(data)
+    return get_settings()
 
 @app.get("/api/ollama/models")
 def models(endpoint:str):
@@ -181,16 +218,7 @@ def incoming(body:IncomingBody):
 def clock_get():return {**phone_clock.get(),"notifications":notifications[-20:]}
 
 def check_due():
-    now=phone_clock.now()
-    for app_name,field in (("reminders","due_datetime"),("alarms","time")):
-        for item in store.list(app_name)["items"]:
-            if item["id"] in fired_ids:continue
-            try:
-                due=datetime.fromisoformat(item[field]) if app_name=="reminders" else now.replace(hour=int(item[field][:2]),minute=int(item[field][3:]),second=0,microsecond=0)
-                if due.tzinfo is None:due=due.astimezone()
-                if due<=now:
-                    fired_ids.add(item["id"]);notifications.append({"id":item["id"],"text":item.get("text",item.get("label","Alarm")),"app":app_name,"fired_at":phone_clock.iso()})
-            except Exception:pass
+    return due_scheduler.check()
 
 @app.post("/api/clock/advance")
 def clock_advance(data:dict):
@@ -262,10 +290,11 @@ async def _run_chat_pipeline(query,session_id,emit,request_confirmation):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(emit(event),loop))
     async def confirm(card):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(request_confirmation(card),loop))
-    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm)))
+    return await finish_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm)))
 
 @app.post("/api/chat")
 async def chat(data:dict):
+    if llm_coordinator.maintenance_active:raise HTTPException(409,"Data maintenance in progress")
     query=str(data.get("message","")).strip();session_id=str(data.get("session_id") or "default")
     if not query:raise HTTPException(400,"message required")
     turn_id=uuid.uuid4().hex
@@ -286,9 +315,9 @@ async def chat(data:dict):
         except asyncio.TimeoutError:return {"decision":"reject"}
         finally:pending.pop(confirm_id,None)
     async def work():
-        await llm_coordinator.chat_begin()
-        service=None;chat_released=False
+        service=None;chat_released=False;chat_acquired=False
         try:
+            await llm_coordinator.chat_begin();chat_acquired=True
             result=await _run_chat_pipeline(query,session_id,emit,request_confirmation)
             with store._conn() as c:
                 row=c.execute("SELECT data FROM sessions WHERE id=?",(session_id,)).fetchone();items=json.loads(row[0]) if row else []
@@ -303,7 +332,7 @@ async def chat(data:dict):
             except Exception:logger.exception("Suggestion failed; saved reply is unaffected")
         except Exception as e:await queue.put({"type":"error","error":str(e)})
         finally:
-            if not chat_released:llm_coordinator.chat_end()
+            if chat_acquired and not chat_released:llm_coordinator.chat_end()
             await queue.put({"type":"done"})
     async def stream():
         task=asyncio.create_task(work())
@@ -333,6 +362,7 @@ def idle_state():
 
 @app.post("/api/idle/run")
 async def idle_run():
+    if llm_coordinator.maintenance_active:raise HTTPException(409,"Data maintenance in progress")
     if pending:raise HTTPException(409,"A confirmation is pending")
     if llm_coordinator.chat_active:raise HTTPException(409,"Chat turn active")
     return await idle.run()
@@ -452,31 +482,23 @@ def app_clear(name):
     return result
 
 @app.post("/api/data/clear")
-def data_clear(data:dict):
+async def data_clear(data:dict):
     scopes=data.get("scopes") or []
     if not isinstance(scopes,list):raise HTTPException(400,"scopes must be a list")
-    if llm_coordinator.chat_active or pending:raise HTTPException(409,"A chat turn is running; wait for it to finish")
-    if idle.running:idle.cancel_requested=True
-    global fired_ids
-    if "fresh" in scopes:phone_clock.reset()  # seed dates are relative to the clock, so reset it first
-    try:result=maintenance.clear_data(scopes,store,pipeline.memory,idle)
-    except ValueError as e:raise HTTPException(400,str(e))
-    sc=set(result["scopes"])
-    if sc&{"agent_state","phone_seed","phone_empty"}:get_suggest_service().clear()
-    if sc&{"phone_seed","phone_empty","agent_state"}:
-        fired_ids=set();hooks.sync_staging_pointers()
-    if "agent_state" in sc or "phone_seed" in sc or "phone_empty" in sc:notifications.clear()
-    track_activity()
-    return result
+    if not scopes or any(not isinstance(s,str) or s not in maintenance.SCOPES for s in scopes):raise HTTPException(400,"Valid scopes required")
+    async with maintenance_barrier():
+        if "fresh" in scopes:phone_clock.reset()
+        result=maintenance.clear_data(scopes,store,pipeline.memory,idle)
+        sc=set(result["scopes"])
+        if sc&{"agent_state","phone_seed","phone_empty"}:get_suggest_service().clear()
+        if sc&{"phone_seed","phone_empty","agent_state"}:
+            due_scheduler.rebase();hooks.sync_staging_pointers();notifications.clear()
+        track_activity()
+        return result
 
 @app.post("/api/reset")
-def reset():
-    global fired_ids,notifications
-    store.reset();fired_ids=set();notifications=[]
-    get_suggest_service().clear()
-    with store._conn() as c:
-        for table in ("idle_queue","prediction_report","idle_delivery","open_loops","proposed_artifacts"):c.execute(f"DELETE FROM {table}")
-    idle.interactions=[];idle.deliveries=[];idle.last_trace=[];hooks.sync_staging_pointers();track_activity()
+async def reset():
+    await data_clear({"scopes":["phone_seed"]})
     return {"ok":True}
 
 def run():

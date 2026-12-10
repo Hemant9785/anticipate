@@ -249,3 +249,35 @@ def test_saved_bad_settings_load_safely_without_rewriting_user_files(server,raw)
     if isinstance(raw,dict):
         assert loaded["model"]=="kept-model" and loaded["idle_auto"] is True
         assert loaded["suggest_topic_followups"]==4 and loaded["old_extension"]=={"value":1}
+
+
+@pytest.mark.parametrize("result,ref", [({"events": [{"id": "e1"}]}, "event_id"), ({"notes": [{"id": "n1"}]}, "id")])
+def test_a_single_found_item_resolves_without_an_exact_path(result, ref):
+    from harness.agent.stages import substitute_refs
+    missing = []
+    value = substitute_refs({"x": "{{s1." + ref + "}}"}, {"s1": result}, missing)["x"]
+    assert value in {"e1", "n1"} and not missing
+
+
+@pytest.mark.parametrize("result,ref", [({"events": [{"id": "a"}, {"id": "b"}]}, "event_id"),
+                                        ({"events": []}, "event_id"), ({"events": [{"id": "a"}]}, "events.1.id")])
+def test_several_none_or_missing_index_never_pick_an_item(result, ref):
+    from harness.agent.stages import substitute_refs
+    missing = []
+    assert substitute_refs({"x": "{{s1." + ref + "}}"}, {"s1": result}, missing)["x"] == "" and missing
+
+
+def test_stray_words_in_a_plan_are_ignored_but_bad_steps_still_reject():
+    from harness.agent.stages import ToolPlanner
+    step = {"id": "s1", "tool": "alarm_create", "args": {"time": "05:45"}}
+
+    class Fake:
+        def __init__(self, steps): self.steps = steps
+        def chat_json(self, messages, **kwargs): return {"steps": self.steps}
+
+    plan = ToolPlanner(Fake([step, "depends_on"])).run("set an alarm", [], "")
+    assert [s["tool"] for s in (plan if isinstance(plan, list) else plan["steps"])] == ["alarm_create"]
+    for steps in (["alarm_create"], [step, None], [{**step, "tool": "no_such_tool"}, "x"]):
+        bad = ToolPlanner(Fake(steps)).run("set an alarm", [], "")
+        assert not (bad if isinstance(bad, list) else bad["steps"])
+

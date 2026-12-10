@@ -8,6 +8,7 @@ ChromaDB 向量存储。
 """
 
 import uuid
+import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -43,6 +44,11 @@ class VectorStore:
             settings=ChromaSettings(anonymized_telemetry=False),
         )
 
+        identity = getattr(embedding_function, "memory_identity", None)
+        if identity:
+            self._open_embedding_space(identity, embedding_function)
+            return
+
         # 创建/获取集合
         collection_options = {"embedding_function": embedding_function} if embedding_function else {}
         self._knowledge = self.client.get_or_create_collection(
@@ -62,6 +68,37 @@ class VectorStore:
             metadata={"description": "用户偏好存储"},
             **collection_options,
         )
+
+    def _open_embedding_space(self, identity, embedding_function):
+        """Re-embed copies on a model change; retain every previous collection.
+
+        Legacy collections have unknown embedding provenance. Read their documents
+        without querying them, then publish a new space only after all copies succeed.
+        """
+        from pathlib import Path
+        from memory.json_storage import atomic_write_json, path_lock
+        manifest = Path(self.persist_dir) / "embedding_space.json"
+        kinds = ("knowledge", "conversations", "preferences")
+        with path_lock(manifest):
+            active = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+            if active.get("identity") == identity:
+                for kind in kinds:
+                    setattr(self, "_" + kind, self.client.get_collection(
+                        name=active["collections"][kind], embedding_function=embedding_function))
+                return
+            names = {kind: kind + "_" + uuid.uuid4().hex for kind in kinds}
+            for kind in kinds:
+                target = self.client.get_or_create_collection(name=names[kind], embedding_function=embedding_function)
+                source_name = active.get("collections", {}).get(kind, kind)
+                # get_or_create also handles a brand new store with no legacy space.
+                source = self.client.get_or_create_collection(name=source_name)
+                records = source.get(include=["documents", "metadatas"])
+                for offset in range(0, len(records["ids"]), 100):
+                    end = offset + 100
+                    target.upsert(ids=records["ids"][offset:end], documents=records["documents"][offset:end],
+                                  metadatas=[meta or {"type":kind} for meta in records["metadatas"][offset:end]])
+                setattr(self, "_" + kind, target)
+            atomic_write_json(manifest, {"identity":identity,"collections":names})
 
     def context_records(self, collection: str) -> List[Dict[str, Any]]:
         """Read complete candidates without embedding a query."""

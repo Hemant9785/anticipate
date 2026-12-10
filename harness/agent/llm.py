@@ -8,30 +8,52 @@ from contextvars import ContextVar
 active_idle_llm = ContextVar("active_idle_llm", default=None)
 
 
+async def finish_thread(fn):
+    """Do not relinquish ownership while a cancelled await's thread can write."""
+    worker = asyncio.create_task(asyncio.to_thread(fn))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await worker
+        raise
+
+
 class LLMCoordinator:
     """Process-wide priority gate: chat owns the model for a turn; idle yields per stage."""
     def __init__(self):
         self.lock = asyncio.Lock()
         self.chat_active = False
+        self._chat_count = 0
+        self.maintenance_active = False
         self.user_event = asyncio.Event()
 
     async def chat_begin(self):
+        if self.maintenance_active:
+            raise RuntimeError("Data maintenance in progress")
+        self._chat_count += 1
         self.chat_active = True
         self.user_event.set()
-        await self.lock.acquire()
-        self.user_event.clear()
+        try:
+            await self.lock.acquire()
+        except BaseException:
+            self._chat_count -= 1
+            self.chat_active = self._chat_count > 0
+            if not self.chat_active:self.user_event.clear()
+            raise
 
     def chat_end(self):
         if self.lock.locked(): self.lock.release()
-        self.chat_active = False
+        self._chat_count = max(0, self._chat_count - 1)
+        self.chat_active = self._chat_count > 0
+        if not self.chat_active:self.user_event.clear()
 
     async def idle_stage(self, fn, check=None):
         if check: check()
-        if self.chat_active or self.user_event.is_set(): return None
+        if self.maintenance_active or self.chat_active or self.user_event.is_set(): return None
         async with self.lock:
-            if self.chat_active or self.user_event.is_set(): return None
+            if self.maintenance_active or self.chat_active or self.user_event.is_set(): return None
             if check: check()
-            result = await asyncio.to_thread(fn)
+            result = await finish_thread(fn)
             if check: check()
             return result
 

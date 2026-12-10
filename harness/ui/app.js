@@ -256,7 +256,7 @@ async function jsonDialog(title, obj) {
 const FIELDS = {
   messages: [
     { k: 'contact', l: 'Contact', req: 1, ph: 'e.g. Rohan' },
-    { k: 'direction', l: 'Direction', t: 'select', o: [['incoming', 'Incoming (from contact)'], ['outgoing', 'Outgoing (from Asha)']] },
+    { k: 'direction', l: 'Direction', t: 'select', o: [['incoming', 'Incoming (from contact)'], ['outgoing', 'Outgoing (from you)']] },
     { k: 'body', l: 'Message', t: 'textarea', req: 1, wide: 1 },
     { k: 'timestamp', l: 'Sent at', t: 'datetime-local', wide: 1 },
   ],
@@ -440,7 +440,7 @@ function drawMessages(p, items) {
 function bubbleHtml(x, contact) {
   const out = x.direction === 'outgoing', fromAgent = out && x.source === 'agent';
   const sys = (state.sys[x.id] || []).map(s => `<div class="sysline ${s.kind || ''}">${esc(s.text)}${s.goto ? `<button data-act="goto" data-tab="${s.goto}">View</button>` : ''}</div>`).join('');
-  return `<div class="bubble-row ${out ? 'out' : 'in'}" data-id="${esc(x.id)}"><div class="bubble">${esc(x.body)}</div><div class="bubble-meta"><span>${esc(fmtDateTime(x.timestamp))}</span>${out ? `<span>· ${fromAgent ? 'Assistant' : 'Asha'}</span>` : ''}${fromAgent ? `<button data-act="quick-reply" title="Answer as ${esc(contact)}">Reply as ${esc(contact)}</button>` : ''}<button class="more" data-act="bubble-menu" data-id="${esc(x.id)}" aria-haspopup="menu" aria-label="Message options">&#8943;</button></div></div>${sys}`;
+  return `<div class="bubble-row ${out ? 'out' : 'in'}" data-id="${esc(x.id)}"><div class="bubble">${esc(x.body)}</div><div class="bubble-meta"><span>${esc(fmtDateTime(x.timestamp))}</span>${out ? `<span>· ${fromAgent ? 'Assistant' : 'You'}</span>` : ''}${fromAgent ? `<button data-act="quick-reply" title="Answer as ${esc(contact)}">Reply as ${esc(contact)}</button>` : ''}<button class="more" data-act="bubble-menu" data-id="${esc(x.id)}" aria-haspopup="menu" aria-label="Message options">&#8943;</button></div></div>${sys}`;
 }
 function threadBody(list, contact) {
   let html = '', lastDay = '';
@@ -466,7 +466,7 @@ function drawThread(p, items) {
   }
   p.dataset.view = 'thread:' + contact;
   p.classList.add('flush');
-  p.innerHTML = `<div class="thread-wrap fade-in"><div class="thread-head"><button class="btn" data-act="back" aria-label="Back to all chats">&#8249; Chats</button><span class="avatar">${initial(contact)}</span><h2>${esc(contact)}</h2><button class="btn" data-act="thread-menu" aria-haspopup="menu" aria-label="Conversation options">&#8943;</button></div><div class="thread" id="thread" tabindex="0" aria-label="Conversation with ${esc(contact)}">${threadBody(list, contact)}</div><form class="compose-box" id="compose"><div class="seg" role="group" aria-label="Who is speaking"><button type="button" data-mode="contact" aria-pressed="${state.mode === 'contact'}">Reply as ${esc(contact)}</button><button type="button" data-mode="asha" aria-pressed="${state.mode === 'asha'}">Send as Asha</button></div><div class="compose-row"><textarea id="compose-input" rows="2" aria-label="Message"></textarea><button class="primary" id="compose-send">Send</button></div><div class="compose-hint" id="compose-hint"></div></form></div>`;
+  p.innerHTML = `<div class="thread-wrap fade-in"><div class="thread-head"><button class="btn" data-act="back" aria-label="Back to all chats">&#8249; Chats</button><span class="avatar">${initial(contact)}</span><h2>${esc(contact)}</h2><button class="btn" data-act="thread-menu" aria-haspopup="menu" aria-label="Conversation options">&#8943;</button></div><div class="thread" id="thread" tabindex="0" aria-label="Conversation with ${esc(contact)}">${threadBody(list, contact)}</div><form class="compose-box" id="compose"><div class="seg" role="group" aria-label="Who is speaking"><button type="button" data-mode="contact" aria-pressed="${state.mode === 'contact'}">Reply as ${esc(contact)}</button><button type="button" data-mode="asha" aria-pressed="${state.mode === 'asha'}">Send as yourself</button></div><div class="compose-row"><textarea id="compose-input" rows="2" aria-label="Message"></textarea><button class="primary" id="compose-send">Send</button></div><div class="compose-hint" id="compose-hint"></div></form></div>`;
   const ta = $('#compose-input'); ta.value = state.drafts[contact] || '';
   syncCompose();
   const th = $('#thread'); th.scrollTop = th.scrollHeight;
@@ -475,8 +475,8 @@ function syncCompose() {
   const c = state.thread; if (!c || !$('#compose')) return;
   $$('#compose [data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === state.mode));
   const ta = $('#compose-input');
-  ta.placeholder = state.mode === 'contact' ? `Type what ${c} replies…` : `Type a message to ${c} as Asha…`;
-  $('#compose-hint').textContent = state.mode === 'contact' ? `Delivered as an incoming message from ${c}. The agent's reply watcher will check it against open loops.` : `Sent as a plain outgoing message from Asha. No open loop is created.`;
+  ta.placeholder = state.mode === 'contact' ? `Type what ${c} replies…` : `Type a message to ${c} as yourself…`;
+  $('#compose-hint').textContent = state.mode === 'contact' ? `Delivered as an incoming message from ${c}. The agent's reply watcher will check it against open loops.` : `Sent as a plain outgoing message from you. No open loop is created.`;
 }
 
 /* Build the inline "Agent noticed" lines from the response of send-incoming-message. */
@@ -544,7 +544,7 @@ Object.assign(actions, {
     const contacts = [...groupThreads(state.items.messages || []).keys()];
     await openDialog({
       title: 'New conversation', submit: 'Send',
-      content: `<div class="form-grid"><label class="wide">Contact<input name="contact" required list="contact-opts" placeholder="e.g. Rohan"><datalist id="contact-opts">${contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="wide">Message<textarea name="body" required></textarea></label><label class="wide">Who is sending?<select name="mode"><option value="contact">The contact (incoming message — triggers the agent watcher)</option><option value="asha">Asha (plain outgoing message)</option></select></label></div>`,
+      content: `<div class="form-grid"><label class="wide">Contact<input name="contact" required list="contact-opts" placeholder="e.g. Rohan"><datalist id="contact-opts">${contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="wide">Message<textarea name="body" required></textarea></label><label class="wide">Who is sending?<select name="mode"><option value="contact">The contact (incoming message — triggers the agent watcher)</option><option value="asha">You (plain outgoing message)</option></select></label></div>`,
       onSubmit: async fd => {
         const contact = fd.get('contact').trim(), body = fd.get('body').trim();
         if (fd.get('mode') === 'contact') { const r = await post('/api/phone/send-incoming-message', { contact, body }); noteWatcher(r.item, r); }

@@ -44,11 +44,18 @@ class PhoneStore:
         self.path = Path(db_path or Path(__file__).resolve().parents[1] / "data" / "phone.db")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
             conn.execute("CREATE TABLE IF NOT EXISTS items (app TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT NOT NULL)")
             conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             for table in ("idle_queue", "prediction_report", "idle_delivery", "open_loops", "proposed_artifacts"):
                 conn.execute(f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
-        self.seed_if_empty()
+            if existing:
+                # A legacy database may have been deliberately emptied. Never infer
+                # initialization from its contents.
+                conn.execute("INSERT OR IGNORE INTO meta VALUES('phone_seeded','1')")
+            else:
+                self.seed_if_empty(conn=conn)
 
     def _conn(self):
         conn = sqlite3.connect(str(self.path), timeout=15)
@@ -97,6 +104,7 @@ class PhoneStore:
             bad = _validate_item(app, item)
             if bad:
                 return {"ok": False, "error": bad}
+            if app == "alarms":item["schedule_updated_at"] = phone_clock.now().isoformat()
             item["id"] = item.get("id") or _id(app[:-1] if app.endswith("s") else app)
             with self._conn() as c:
                 c.execute("INSERT INTO items(app,id,data) VALUES(?,?,?)", (app, item["id"], json.dumps(item, ensure_ascii=False)))
@@ -109,10 +117,12 @@ class PhoneStore:
             item = self.get(app, item_id)
             if not item:
                 return {"ok": False, "error": "Item not found"}
+            schedule_changed = app == "alarms" and any(key in data and data[key] != item.get(key) for key in ("time", "repeat", "enabled"))
             item.update(data)
             bad = _validate_item(app, item)
             if bad:
                 return {"ok": False, "error": bad}
+            if schedule_changed:item["schedule_updated_at"] = phone_clock.now().isoformat()
             item["id"] = item_id
             with self._conn() as c:
                 c.execute("UPDATE items SET data=? WHERE app=? AND id=?", (json.dumps(item, ensure_ascii=False), app, item_id))
@@ -139,9 +149,12 @@ class PhoneStore:
             n = (c.execute("DELETE FROM items WHERE app=?", (app,)) if app else c.execute("DELETE FROM items")).rowcount
         return self._mutation_result(app, {"ok": True, "deleted": n})
 
-    def seed_if_empty(self, force=False):
-        if not force and self.list("messages")["items"]:
-            return
+    def seed_if_empty(self, force=False, conn=None):
+        if conn is None:
+            with self._conn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                return self.seed_if_empty(force=force, conn=conn)
+        if not force and conn.execute("SELECT 1 FROM meta WHERE key='phone_seeded'").fetchone():return
         today = phone_clock.now().date()
         contacts = ["Rohan", "Mom", "Priya", "Meera", "Dev", "Neha"]
         seeds = {
@@ -166,14 +179,17 @@ class PhoneStore:
                 {"title": "Goa packing list", "body": "Sunscreen, swimwear, sandals, charger, book, reusable water bottle."},
                 {"title": "Books to read", "body": "The Covenant of Water; Tomorrow, and Tomorrow, and Tomorrow; Sea of Tranquility."},
                 {"title": "Gym plan", "body": "Monday: legs. Wednesday: upper body. Friday: full body. Walk on Sundays."},
-                {"title": "Wifi passwords", "body": "Home Wi-Fi: BengaluruHome-5G. Guest network: AshaGuest."},
+                {"title": "Wifi passwords", "body": "Example Wi-Fi: DemoNetwork-5G. Guest network: DemoGuest."},
             ],
             "alarms": [{"time": "06:30", "label": "Morning run", "repeat": "weekdays", "enabled": True}, {"time": "07:15", "label": "Weekend wake-up", "repeat": "weekends", "enabled": True}],
             "reminders": [{"text": "Pick up groceries", "due_datetime": (phone_clock.now()+timedelta(hours=5)).isoformat(timespec="minutes"), "status": "open"}, {"text": "Call Mom", "due_datetime": (phone_clock.now()+timedelta(days=2)).isoformat(timespec="minutes"), "status": "open"}, {"text": "Renew metro card", "due_datetime": (phone_clock.now()+timedelta(days=6)).isoformat(timespec="minutes"), "status": "open"}],
         }
         for app, items in seeds.items():
             for item in items:
-                self.create(app, item)
+                _validate_item(app, item)
+                item['id'] = _id(app)
+                conn.execute("INSERT INTO items VALUES(?,?,?)", (app,item['id'],json.dumps(item,ensure_ascii=False)))
+        conn.execute("INSERT OR REPLACE INTO meta VALUES('phone_seeded','1')")
 
 
 def _ok_required(**kwargs):
