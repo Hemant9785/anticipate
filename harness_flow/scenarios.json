@@ -205,7 +205,8 @@
                   }
                 ],
                 "memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "assistant_memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "must_execute": true
               },
               "ms": 0,
               "llm_calls": 1
@@ -1895,7 +1896,8 @@
                   }
                 ],
                 "memory_content": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "assistant_memory_content": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "must_execute": false
               },
               "ms": 0,
               "llm_calls": 1
@@ -2777,7 +2779,8 @@
                 "memory_context": "There is no relevant information in memory.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
                 "fresh_memories": [],
                 "memory_content": "There is no relevant information in memory.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Phone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "assistant_memory_content": "Phone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "must_execute": true
               },
               "ms": 0,
               "llm_calls": 1

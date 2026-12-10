@@ -41,7 +41,7 @@ def test_gate_uses_planning_verdict_and_filters_expiry_without_regex_routing():
     stale={"content":"price","metadata":{"expires_at":(now-timedelta(minutes=1)).isoformat()}}
     class Planning:
         def __init__(self,sufficient=True):self.sufficient=sufficient;self.content=""
-        def run(self,query):return {"memory_sufficient":self.sufficient,"memory_context":"likes Goa","search_queries":[],"reason":"fake"}
+        def run(self,query):return {"memory_sufficient":self.sufficient,"must_execute":False,"memory_context":"likes Goa","search_queries":[],"reason":"fake"}
     planner=Planning(); gate=Gate(planning_agent=planner)
     result=gate.run("Am I free on my calendar?",[fresh,stale,{"content":"staged","id":"staged_x"}],now.isoformat())
     assert result["answerable"] is True
@@ -61,7 +61,7 @@ def test_gate_instantiates_original_planning_agent_with_prompt_and_maps_fake_ver
         def chat_json(self,messages,**kwargs):self.prompt=messages[-1]["content"];return self.value
     now=datetime.now().astimezone().isoformat()
     memory=[{"content":"Goa is the trip destination.","metadata":{}}]
-    yes=FakeLLM({"memory_sufficient":True,"memory_context":"Goa is the trip destination.","search_queries":[],"reason":"known"})
+    yes=FakeLLM({"memory_sufficient":True,"must_execute":False,"memory_context":"Goa is the trip destination.","search_queries":[],"reason":"known"})
     no=FakeLLM({"memory_sufficient":False,"memory_context":"Goa is the trip destination.","search_queries":["current calendar"],"reason":"live"})
     assert Gate(yes).run("What is my trip destination?",memory,now)["answerable"] is True
     assert "Phone apps" in yes.prompt and "Goa is the trip destination." in yes.prompt

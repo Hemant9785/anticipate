@@ -8,7 +8,7 @@ from harness.agent.registry import REGISTRY
 from harness.agent.stages import trace_stage
 from harness.clock import phone_clock
 from .candidates import route_prediction, validate_candidate
-from .egress import private_overlap, private_memory_texts
+from .egress import private_text_match, private_memory_texts
 from .work_queue import Queue
 from .idle_control import CycleLLM, IdlePause
 
@@ -71,7 +71,7 @@ class Prefilter:
         for c in candidates:
             reason=validate_candidate(c)
             if not reason and c["confidence"]<.4: reason="Low confidence"
-            if not reason and c["tool"]=="web_search" and any(private_overlap(c["args"]["query"],t) for t in (private_texts or [])):
+            if not reason and c["tool"]=="web_search" and private_text_match(c["args"]["query"],private_texts or []):
                 reason="Private-sourced query: idle egress prohibited"
             if not reason:
                 topic=c["topic"].strip(); ct=toks(c["query"])
@@ -111,7 +111,7 @@ class PrefetchExecutor:
         if REGISTRY.get(tool,{}).get("kind")!="read":raise ValueError("Idle executor only permits registry kind=read")
         args=c.get("args",{})
         private_texts=private_memory_texts(self.memory)
-        def unsafe(query):return any(private_overlap(query,t) for t in private_texts)
+        def unsafe(query):return private_text_match(query,private_texts)
         if tool=="web_search" and unsafe(args.get("query",c.get("query",""))):
             return {"result":{"ok":False},"report":None,"dropped":True,"reason":"Private-sourced query: idle egress prohibited"}
         if c.get("kind")=="search" and tool=="web_search":

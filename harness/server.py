@@ -23,6 +23,7 @@ from harness.agent.loops import rows,put
 from harness.agent.watcher import check_timeouts
 from harness.agent import maintenance
 from harness.suggest.service import SuggestService
+from harness.settings import validate_settings
 
 BASE=Path(__file__).resolve().parent
 DATA=BASE/"data"; DATA.mkdir(exist_ok=True)
@@ -32,15 +33,13 @@ DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_mod
 def load_settings():
     try:
         saved=json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        if "suggest_topic_returns" in saved:
-            saved.setdefault("suggest_topic_followups",saved.pop("suggest_topic_returns"))
-        return {**DEFAULT,**saved}
+        return validate_settings(saved,DEFAULT,repair=True)
     except Exception:
-        SETTINGS_PATH.write_text(json.dumps(DEFAULT,indent=2),encoding="utf-8")
         return DEFAULT.copy()
 
 def save_settings(data):
-    current=load_settings();current.update(data);SETTINGS_PATH.write_text(json.dumps(current,indent=2),encoding="utf-8");return current
+    current=validate_settings(data,DEFAULT,current=load_settings())
+    SETTINGS_PATH.write_text(json.dumps(current,indent=2),encoding="utf-8");return current
 
 store=PhoneStore(DATA/"phone.db")
 with store._conn() as c:
@@ -123,19 +122,9 @@ def ollama_status():
 
 @app.put("/api/settings")
 def put_settings(data:dict):
-    if "suggest_enabled" in data and type(data["suggest_enabled"]) is not bool:raise HTTPException(400,"suggest_enabled must be a boolean")
-    for key in ("suggest_topic_followups","suggest_top_k","suggest_reply_max_chars","suggest_recent_messages","suggest_cooldown_messages","suggest_pattern_max_chars","suggest_user_msg_max_chars","suggest_agent_prompt_max_chars"):
-        minimum=0 if key=="suggest_cooldown_messages" else 1
-        if key in data and (type(data[key]) is not int or data[key]<minimum or (key=="suggest_top_k" and data[key]>10)):
-            raise HTTPException(400,key+" must be an integer in range")
-    if "temperature" in data and not 0<=float(data["temperature"])<=2:raise HTTPException(400,"temperature must be between 0 and 2")
-    if "num_ctx" in data and int(data["num_ctx"])<512:raise HTTPException(400,"num_ctx must be at least 512")
-    for key in ("push_threshold","queue_threshold","evaluator_threshold"):
-        if key in data and not 0<=int(data[key])<=100:raise HTTPException(400,key+" must be 0-100")
-    if "idle_after_seconds" in data and int(data["idle_after_seconds"])<1:raise HTTPException(400,"idle_after_seconds must be positive")
-    for key in ("idle_max_items","idle_max_llm_calls"):
-        if key in data and (type(data[key]) is not int or data[key]<1):raise HTTPException(400,key+" must be a positive integer")
-    return {**save_settings(data),"status":ollama_status()}
+    try: saved=save_settings(data)
+    except ValueError as exc: raise HTTPException(400,str(exc)) from exc
+    return {**saved,"status":ollama_status()}
 
 @app.get("/api/ollama/models")
 def models(endpoint:str):

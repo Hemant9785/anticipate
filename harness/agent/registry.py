@@ -26,3 +26,22 @@ REGISTRY = {name: {"name":name,"description":desc,"parameters":params,"kind":kin
                    "data_class":"public" if name=="web_search" else "private",
                    "egress":"external" if name=="web_search" else "outward" if kind=="outward" else "local"}
             for name,desc,params,kind in TOOLS}
+
+
+def validate_arguments(tool, args):
+    """Validate the registry's object/scalar schemas without coercing model output."""
+    if not isinstance(tool, str) or tool not in REGISTRY:
+        return "Unknown tool"
+    schema = REGISTRY[tool]["parameters"]
+    if not isinstance(args, dict):
+        return "Tool arguments must be an object"
+    if set(args) - set(schema["properties"]) or any(key not in args for key in schema["required"]):
+        return "Unknown or missing tool arguments"
+    for key, value in args.items():
+        spec = schema["properties"][key]
+        if spec["type"] == "string" and not isinstance(value, str):
+            return key + " must be a string"
+        if spec["type"] == "integer" and (type(value) is not int or
+                not spec.get("minimum", value) <= value <= spec.get("maximum", value)):
+            return key + " must be an integer in range"
+    return None

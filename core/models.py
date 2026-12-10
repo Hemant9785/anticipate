@@ -166,6 +166,7 @@ class UserFact:
     source_topic: str = ""           # 来源话题
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=lambda: {"data_class": "private", "source": "user_conversation"})
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -175,6 +176,7 @@ class UserFact:
             "attributes": self.attributes,
             "relationship": self.relationship,
             "source_topic": self.source_topic,
+            "metadata": self.metadata,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -188,9 +190,23 @@ class UserFact:
             attributes=data.get("attributes", {}),
             relationship=data.get("relationship", ""),
             source_topic=data.get("source_topic", ""),
+            metadata=cls.provenance(data),
             created_at=data.get("created_at", datetime.now().isoformat()),
             updated_at=data.get("updated_at", datetime.now().isoformat()),
         )
+
+    @staticmethod
+    def provenance(data: Dict[str, Any]) -> Dict[str, Any]:
+        # UserFact is the user-conversation store. Explicit public records remain
+        # public; old user facts inherit their store's provenance, not topic text.
+        metadata = dict(data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {}
+        for key in ("data_class", "private", "app", "source", "source_id", "source_refs"):
+            if key in data:
+                metadata.setdefault(key, data[key])
+        if "data_class" not in metadata:
+            metadata["data_class"] = "private"
+            metadata.setdefault("source", "user_conversation")
+        return metadata
 
     def to_prompt_text(self) -> str:
         """格式化为 Prompt 文本"""

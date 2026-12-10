@@ -87,7 +87,7 @@ def test_gate_examples_match_current_wrapper(documents):
 
             class Planning:
                 def run(self, query):
-                    return {key: verdict[key] for key in ("memory_sufficient", "reason", "search_queries")}
+                    return {key: verdict[key] for key in ("memory_sufficient", "must_execute", "reason", "search_queries")}
 
             inp = step["io"]["input"]
             actual = Gate(planning_agent=Planning()).run(inp["query"], inp["memories"], inp["now"])

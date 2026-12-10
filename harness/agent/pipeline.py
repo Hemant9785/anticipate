@@ -125,7 +125,7 @@ class AgentPipeline:
             return {"answer":answer,"trace":trace,"tools_used":tools_used,"topic_result":topic,"previous_topic":current_topic}
         plan=trace_stage(trace,"ToolPlanner",{"query":query,"memories":memories,"now":now,"hints":gate.get("search_queries",[]),"reason":gate.get("reason","")},lambda:ToolPlanner(self.llm).run(query,memories,now,gate.get("search_queries",[]),gate.get("reason","")),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
-        auto=bool(settings.get("auto_approve_write_self",False)); action_gate=ActionGate(auto)
+        auto=settings.get("auto_approve_write_self") is True; action_gate=ActionGate(auto)
         outputs={}; untrusted=[]; results=[]; executor=Executor(self.tools)
         for step in order_steps(plan["steps"]):
             dependency_failed=False
@@ -137,7 +137,7 @@ class AgentPipeline:
                 prepared=dict(step); missing=[]; prepared["args"]=substitute_refs(step["args"],outputs,missing)
                 if missing:
                     results.append({"step":step["id"],"tool":step["tool"],"ok":False,"error":"Could not resolve reference(s) "+", ".join(missing)+" from earlier steps"}); break
-                egress=check_egress(step["tool"],step["args"],prepared["args"],outputs,REGISTRY)
+                egress=check_egress(step["tool"],step["args"],prepared["args"],outputs,REGISTRY,memories)
                 gate_input={"tool":prepared["tool"],"args":prepared["args"],"classification":action_gate.classify(prepared["tool"])}
                 if egress: gate_input["egress"]=egress
                 if prepared["tool"]=="messages_send":
@@ -214,7 +214,14 @@ class AgentPipeline:
                     if not result.success:errors.append("profile: "+result.message)
                 except Exception as e:
                     errors.append("profile: "+repr(e)[:200])
-            if extracted.get("extracted_facts"):self.memory.add_facts(extracted["extracted_facts"],source_topic=memory_topic)
+            if isinstance(extracted.get("extracted_facts"),list):
+                # This extractor sees the user conversation, including the answer,
+                # rather than an independently public source. It cannot declassify it.
+                from memory.lifecycle import combine_metadata
+                facts=[{**fact,"metadata":combine_metadata(fact.get("metadata",{}) if isinstance(fact.get("metadata"),dict) else {},
+                        {"data_class":"private","source":"user_conversation"})}
+                       for fact in extracted["extracted_facts"] if isinstance(fact,dict)]
+                self.memory.add_facts(facts,source_topic=memory_topic)
         except Exception: extracted={}
         return {"saved":saved,"errors":errors,"extraction":extracted}
 

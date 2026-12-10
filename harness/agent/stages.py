@@ -6,7 +6,7 @@ from datetime import datetime
 from harness.clock import phone_clock
 
 from core.prompts import Prompts
-from .registry import REGISTRY
+from .registry import REGISTRY, validate_arguments
 from .prompts_p2 import TOOL_PLANNER, OBSERVER
 
 
@@ -69,7 +69,8 @@ class Gate:
                 agent=PlanningAgent(Config().agents.planning,_MemoryLLM(self.llm),MemoryView())
             verdict=agent.run(query)
             sufficient=verdict.get("memory_sufficient") is True
-            return {**verdict,"answerable":sufficient,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
+            must_execute=verdict.get("must_execute") is not False
+            return {**verdict,"must_execute":must_execute,"answerable":sufficient and not must_execute,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
         except Exception as exc:
             return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+str(exc)[:300],"error":str(exc)[:300],"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
 
@@ -79,23 +80,33 @@ class ToolPlanner:
     def run(self,query,memories,now,hints=None,reason=""):
         catalog=[{k:v for k,v in x.items() if k!="parameters"} | {"params":x["parameters"]} for x in REGISTRY.values()]
         prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False),"tools":catalog},ensure_ascii=False)
-        try: result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
-        except Exception: result={"steps":[]}
-        steps=result.get("steps",[]) if isinstance(result,dict) else []
-        valid=[]; seen_ids=set()
-        for step in steps[:5]:
-            if isinstance(step,dict) and step.get("tool") in REGISTRY and isinstance(step.get("args",{}),dict):
-                sid=step.get("id") if isinstance(step.get("id"),str) else ""
-                if not sid or sid in seen_ids: sid="s%d"%(len(valid)+1)
-                seen_ids.add(sid)
+        try:
+            result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
+            if not isinstance(result,dict) or not isinstance(result.get("steps"),list) or len(result["steps"])>5:
+                raise ValueError("Plan steps must be an array of at most five objects")
+            valid=[]; seen_ids=set()
+            for step in result["steps"]:
+                if not isinstance(step,dict): raise ValueError("Plan step must be an object")
+                sid=step.get("id")
+                if not isinstance(sid,str) or not re.fullmatch(r"s\w+",sid) or sid in seen_ids:
+                    raise ValueError("Step IDs must be unique reference identifiers")
+                error=validate_arguments(step.get("tool"),step.get("args"))
+                if error: raise ValueError(error)
                 deps=step.get("depends_on",[])
-                if not isinstance(deps,list) or not all(isinstance(x,str) for x in deps): deps=[]
-                valid.append({"id":sid,"tool":step["tool"],"args":step.get("args",{}),"depends_on":deps})
-        return {"steps":valid}
+                if not isinstance(deps,list) or any(not isinstance(d,str) or d not in seen_ids for d in deps):
+                    raise ValueError("Dependencies must name earlier steps")
+                refs=[m.group(1) for text in _argument_strings(step["args"]) for m in re.finditer(r"\{\{(s\w+)\.([\w.]+)\}\}",text)]
+                if any(ref not in seen_ids for ref in refs): raise ValueError("References must name earlier steps")
+                deps=list(dict.fromkeys(deps+refs))
+                valid.append({"id":sid,"tool":step["tool"],"args":step["args"],"depends_on":deps})
+                seen_ids.add(sid)
+            return {"steps":valid}
+        except Exception as exc:
+            return {"steps":[],"error":"Invalid tool plan: "+str(exc)}
 
 
 class ActionGate:
-    def __init__(self,auto_approve=False): self.auto_approve=auto_approve
+    def __init__(self,auto_approve=False): self.auto_approve=auto_approve is True
     def classify(self,tool):
         kind=REGISTRY.get(tool,{}).get("kind")
         return {"kind":kind,"requires_confirmation":kind=="outward" or (kind=="write_self" and not self.auto_approve)}
@@ -108,33 +119,28 @@ class ActionGate:
         return {"decision":"approve","args":step["args"]}
 
 
-def _find_leaf(node,key):
-    """First value stored under `key` anywhere inside a tool result (breadth first)."""
-    queue=[node]
-    while queue:
-        cur=queue.pop(0)
-        if isinstance(cur,dict):
-            if key in cur and cur[key] not in (None,""): return cur[key]
-            queue.extend(cur.values())
-        elif isinstance(cur,list): queue.extend(cur)
-    return None
+def _argument_strings(value):
+    if isinstance(value,str): yield value
+    elif isinstance(value,dict):
+        for item in value.values(): yield from _argument_strings(item)
+    elif isinstance(value,list):
+        for item in value: yield from _argument_strings(item)
 
 
 def substitute_refs(value, outputs, unresolved=None):
-    """Replace {{sN.path}} with the referenced output. Exact path first, then the last path
-    segment searched inside the output; anything still missing is appended to `unresolved`."""
+    """Resolve exact output paths only; a missing index must never select another item."""
     if isinstance(value,dict): return {k:substitute_refs(v,outputs,unresolved) for k,v in value.items()}
     if isinstance(value,list): return [substitute_refs(v,outputs,unresolved) for v in value]
     if isinstance(value,str):
         def repl(match):
-            base=outputs.get(match.group(1),{}); root=base
+            root=outputs.get(match.group(1),{})
             for key in match.group(2).split("."):
                 if isinstance(root,dict): root=root.get(key)
                 elif isinstance(root,list) and key.isdigit() and int(key)<len(root): root=root[int(key)]
                 else: root=None
-            if root in (None,""): root=_find_leaf(base,match.group(2).split(".")[-1])
             if root in (None,""):
                 if unresolved is not None: unresolved.append(match.group(0))
+                else: raise ValueError("Unresolved reference: "+match.group(0))
                 return ""
             return json.dumps(root,ensure_ascii=False) if isinstance(root,(dict,list)) else str(root)
         return re.sub(r"\{\{(s\w+)\.([\w.]+)\}\}",repl,value)
@@ -156,7 +162,10 @@ def order_steps(steps):
 class Executor:
     def __init__(self,tools): self.tools=tools
     def run_step(self,step,outputs,prepared=False):
-        args=step["args"] if prepared else substitute_refs(step["args"],outputs)
+        missing=[]
+        args=step["args"] if prepared else substitute_refs(step["args"],outputs,missing)
+        error=("Unresolved references: "+", ".join(missing)) if missing else (validate_arguments(step["tool"],args) if step["tool"] in REGISTRY else None)
+        if error: return {"ok":False,"error":error}
         for attempt in range(2):
             result=self.tools[step["tool"]](**args)
             label=REGISTRY.get(step["tool"],{}).get("data_class","public")

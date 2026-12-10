@@ -87,6 +87,8 @@ class FactStore:
             # 已存在：合并属性
             existing = self._facts[key]
             existing.merge_attributes(fact.attributes)
+            from memory.lifecycle import combine_metadata
+            existing.metadata = combine_metadata(existing.metadata, fact.metadata, merge=True)
             # 更新其他可能变化的字段
             if fact.relationship and not existing.relationship:
                 existing.relationship = fact.relationship
@@ -132,6 +134,7 @@ class FactStore:
                 attributes=fact_dict.get("attributes", {}),
                 relationship=fact_dict.get("relationship", ""),
                 source_topic=source_topic,
+                metadata=UserFact.provenance(fact_dict),
             )
             self.add_fact(fact)
             count += 1

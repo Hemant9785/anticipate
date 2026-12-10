@@ -409,7 +409,8 @@ def test_bad_or_rejected_profile_does_not_discard_extracted_facts(store, caller,
         handler.memory, handler.deps = memory, SimpleNamespace(_llm=Fake())
         asyncio.run(handler._incremental_extract_and_save("My sister is a pilot", "Noted"))
         assert interactions[-1]["running_summary"] == "Family aviation work"
-    assert memory.facts == facts
+    expected = [{**fact, "metadata": {"data_class": "private", "source": "user_conversation"}} for fact in facts] if caller == "harness" else facts
+    assert memory.facts == expected
     reloaded = ProfileStore(store.user_id, store.storage_config).get()
     assert reloaded.goals == (["Learn weaving", "Maintain an orchard"] if mode == "mixed" else ["Learn weaving"])
     assert reloaded.profile_evidence == {} and reloaded.age == ""

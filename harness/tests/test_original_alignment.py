@@ -81,7 +81,7 @@ def test_sufficient_calendar_question_takes_assistant_path_without_tool_plan(tmp
             self.calls+=1;p=messages[-1]["content"]
             if "Current topic:" in p:return {"is_same_topic":True,"new_topic":"General"}
             if "current memory system" in p.lower():
-                return {"memory_sufficient":True,"reason":"known","search_queries":[],"memory_context":"Asha prefers morning appointments."}
+                return {"memory_sufficient":True,"must_execute":False,"reason":"known","search_queries":[],"memory_context":"Asha prefers morning appointments."}
             return {"profile_updates":{},"extracted_facts":[]}
         def chat(self,messages,**kwargs):return "You prefer morning appointments."
     class Profile:

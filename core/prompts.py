@@ -47,10 +47,12 @@ Relevant information from the memory system:
 Analyze and determine:
 1. Is the information in memory sufficient to answer the user's question?
 2. If not, what content needs to be searched?
+Set must_execute=true for an explicit action or a request for live state, even if memory can answer; false for a question memory alone answers.
 
 Output format (JSON):
 {{
     "memory_sufficient": true/false,
+    "must_execute": true/false,
     "reason": "Reasoning for the determination",
     "search_queries": ["search keyword 1", "search keyword 2"]
 }}

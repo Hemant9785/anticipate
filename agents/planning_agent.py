@@ -75,6 +75,7 @@ class PlanningAgent(BaseAgent):
 
         return {
             "memory_sufficient": result.get("memory_sufficient", False),
+            "must_execute": result.get("must_execute", True),
             "reason": result.get("reason", ""),
             "search_queries": result.get("search_queries", []),
             "memory_context": memory_context,

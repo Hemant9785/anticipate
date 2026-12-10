@@ -297,7 +297,7 @@ def test_assistant_profile_slot_and_unchanged_llm_calls(tmp_path, monkeypatch, p
         def chat_json(self, messages, **kwargs):
             self.calls += 1
             if messages[0]["role"] == "system" and "planning assistant" in messages[0]["content"]:
-                return {"memory_sufficient": path == "sufficient"}
+                return {"memory_sufficient": path == "sufficient", "must_execute": path != "sufficient"}
             if messages[0]["role"] == "system" and "tools" in messages[-1]["content"]:
                 return {"steps": [{"id": "s1", "tool": "notes_get", "args": {}}] if path == "tool_plan" else []}
             return {}
