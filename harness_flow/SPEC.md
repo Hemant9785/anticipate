@@ -1,141 +1,137 @@
-# Harness flow explorer: shared contract
+# Harness flow explorer
 
-Goal: `harness_flow.html` (repo root), the harness equivalent of `agent_flow.html`. One self-contained offline HTML page
-(no CDN, no network) that explains the WHOLE phone harness: every stage, every LLM prompt (verbatim, with its
-variables), every hardcoded rule / regex / keyword list / threshold (verbatim, clearly separated from the LLM parts),
-what goes in and out of each stage, and animated example runs.
+`harness_flow.html` is a self-contained, offline explanation of the current phone harness. Open it locally; no server, CDN, model call or network connection is needed. Start with **Flows**, choose one flow, and read the numbered steps top to bottom. Each collapsed step explains its part in the process. Expand a step only when you want its inputs, prompts, rules or source locations.
 
-Read `agent_flow.html` and `sync_prompts_into_flow.py` first: reuse their look, interaction model (flows you can combine,
-quick views, hover tooltip, click modal, animated "example view" with Play/Prev/Next and click-to-IO) and their conventions.
-Do NOT edit `agent_flow.html`. Never use mojibake: write `<meta charset="utf-8">` and use HTML entities
-(`&mdash;`, `&rarr;`) in the template; the page must show no garbled characters.
+## Views and navigation
 
-## Two owners, one contract
+**Flows** is the default. The persistent flow picker selects exactly one journey, with a short description of each choice. At narrow widths it becomes a horizontal list above the reading column. The seven journeys cover chat, tools and privacy, memory, idle preparation, reply follow-ups, capability suggestions, and settings/Fresh start.
 
-| Owner | Files |
-|---|---|
-| **DATA agent** | `harness_flow/flow.json`, `harness_flow/scenarios.json`, `build_harness_flow.py` (repo root), `harness/tests/test_flow_doc.py` |
-| **UI agent** | `harness_flow/template.html` and (if you split them) `harness_flow/template.css`, `harness_flow/template.js` which the generator inlines |
+A journey is a vertical timeline with simple connectors. Decisions appear as indented, labelled branches; they can contain short nested steps or link to another journey. Branch labels remain visible while technical details are collapsed. Model-use, hardcoded-rule counts and store read/write counts are derived from the referenced node, never copied into journey data.
 
-Neither edits the other's files, nor any harness/runtime code. The generator (DATA agent) builds
-`harness_flow.html` = template with the placeholder `/*__FLOW_DATA__*/null` replaced by one JSON object (`FLOW_DATA`) and
-`/*__SCENARIOS__*/null` replaced by the scenarios JSON. If the UI is split into css/js files the generator inlines them at
-`<!--__CSS__-->` and `<!--__JS__-->`. The UI agent must also write its own tiny `harness_flow/sample_data.json` +
-`sample_scenarios.json` (shaped exactly like the real ones, 4 nodes, 1 scenario) and a `python harness_flow/preview_sample.py`
-that bakes them into `harness_flow/_sample.html`, so the renderer is testable before the real data exists.
+Each step is a native `details` element with a keyboard-operable `summary`. Expanding it reveals separately collapsed sections:
 
-## Verbatim extraction (the anti-drift rule)
+- What goes in / comes out: explanation and examples from the node.
+- Prompt sent to the model: verbatim source, highlighted variables, provenance table and Copy button. Absent on nodes without prompts.
+- Hardcoded rules: individually expandable rules, plain explanation and known limits, then a further disclosure for verbatim code. Absent when there are no rules.
+- Where in the code: implementation and extracted prompt/rule locations.
 
-The JSON never contains pasted prompt or rule text. It contains REFERENCES and the generator resolves them from the source with
-`ast`/`re`/`json` (like `sync_prompts_into_flow.py`), failing loudly on any unresolved ref:
+**Expand all steps** opens the narrative steps, leaving technical sections collapsed. **Collapse all** closes steps and technical sections. URL hashes use `#flow=chat` or `#flow=tools&step=5.2.1`. Step paths are one-based indexes: top-level step, branch, nested step, repeating as needed. Reloading a step link selects its journey, opens the step and any ancestors, focuses its summary and scrolls it into view. Changing ordering changes these positional step URLs.
+
+Search lists matching steps across every journey, including their referenced node prompts and rules. A result selects its journey and expands its step. All data is inserted with text nodes, `textContent`, or validated attributes. Embedded JSON escapes HTML delimiters and script-sensitive Unicode separators.
+
+**Full map (advanced)** preserves the complete lane diagram, combinable map layers, presets, store links, filters, settings inventory and node dialogs. Opening a node still exposes Overview, Prompts, Rules, I/O and Source. The secondary **Map example** control preserves animated scenario playback and sample memory. The diagram is never the initial reading surface.
+
+## Journey schema
+
+`flow.json` retains `nodes`, `stores`, `lanes`, `flows`, `edges`, `presets`, `settings` and other existing metadata. `flows` describes advanced map layers. `journeys` describes the default reading view; its IDs need not match map layer IDs.
 
 ```json
-{"ref": {"file": "harness/agent/prompts_p2.py", "name": "TOOL_PLANNER"}}                       // module string constant
-{"ref": {"file": "core/prompts.py", "class": "Prompts", "name": "PLANNING"}}                  // class string constant
-{"ref": {"file": "harness/agent/pipeline.py", "name": "INJECTION", "as": "regex"}}             // re.compile("...") pattern text + flags
-{"ref": {"file": "harness/suggest/state.py", "name": "DEFAULTS", "as": "constants"}}           // dict/number/list literal, pretty-printed
-{"ref": {"file": "harness/suggest/neutral.json"}}                                              // whole JSON file, or {"json_path": "cues"} for a field
-{"ref": {"file": "harness/agent/stages.py", "func": "Gate.run", "lines": "auto"}}              // source excerpt of a function (for heuristics written inline)
-```
-Each resolved ref returns `{text, file, line_start, line_end}`; the UI shows `file:line` under it. Prompts built with
-`.format`/f-strings inline in a method are extracted as the string literal of that call (give `"func"` + `"contains"` to
-select it). A test (`test_flow_doc.py`) must fail if any ref no longer resolves or if a prompt placeholder in the doc
-disappears from the source, so the page cannot silently rot. Provide `python build_harness_flow.py --check` (no write) and
-plain `python build_harness_flow.py` (write `harness_flow.html`).
-
-## `flow.json` schema
-
-```jsonc
 {
-  "title": "...", "intro": "...",                      // header text
-  "lanes": [{"id": "reactive", "label": "Chat turn", "order": 0}, ...],
-  "flows": [{"id": "chat", "label": "Reactive chat turn", "color": "#...", "desc": "..."}],   // combinable toggles
-  "presets": [{"id": "...", "label": "Everything", "flows": ["chat", "..."]}],
-  "nodes": [{
-    "id": "gate", "label": "Gate (PlanningAgent)", "lane": "reactive", "order": 2,  // layout: lane + order, UI computes x/y
-    "origin": "original | adapted | new",           // original = ProAct prompt/agent reused as is; adapted = original prompt, harness-specific input/output; new = harness-only
-    "uses_llm": true, "llm_calls": "1 (chat_json)", "runs": "every user message | idle only | background | never LLM",
-    "flows": ["chat"],
-    "summary": "plain-words one-liner", "details": "2-5 plain sentences: what it decides and why it exists",
-    "prompts": [{"title": "PLANNING (system)", "role": "system|user", "ref": {...}, "variables": [{"name": "memory_content", "from": "node id or description"}], "note": "..."}],
-    "rules": [{                                      // EVERYTHING NON-LLM: this is the 'hardcoded' panel
-      "title": "Injection phrase filter", "kind": "regex | keywords | threshold | constant | heuristic | classification-table | fallback",
-      "ref": {...}, "explains": "plain words: what it does and what it can miss"
-    }],
-    "io": {"input": {"example": {...}, "explain": "..."}, "output": {"example": {...}, "explain": "..."}},
-    "reads": ["store ids"], "writes": ["store ids"], "source": [{"file": "harness/agent/stages.py", "symbol": "Gate"}],
-    "limits": ["honest known weakness, e.g. English-only regex"]
-  }],
-  "stores": [{"id": "sqlite", "label": "phone.db (SQLite)", "desc": "..."}],            // memory/db/cache/index nodes
-  "edges": [{"from": "tm", "to": "gate", "label": "topic + query", "flows": ["chat"], "when": "always | condition in words", "carries": "what data"}],
-  "settings": [{"key": "idle_max_items", "default": 2, "meaning": "..."}]
+  "journeys": [{
+    "id": "chat",
+    "title": "A chat message",
+    "description": "Follow a message from typing to the assistant’s reply.",
+    "scenarios": ["egress"],
+    "steps": [{
+      "node": "gate",
+      "title": "Decide whether memory is enough",
+      "what": "A model checks whether the saved information can answer your question.",
+      "decision": [{
+        "label": "Memory is enough: answer now",
+        "steps": [{
+          "node": "assistant",
+          "title": "Answer from memory",
+          "what": "The assistant uses the saved context to write a reply."
+        }]
+      }, {
+        "label": "More information may be needed: plan tools",
+        "journey": "tools"
+      }]
+    }]
+  }]
 }
 ```
-Badges the UI must draw on every node: origin colour (original / adapted / new), an **LLM** pill with call count, a
-**H (hardcoded)** pill if `rules` is non-empty (click opens the modal on the Rules tab), and a dashed outline for nodes that
-never call an LLM.
 
-## `scenarios.json` schema (animated example view)
+| Field | Contract | Ownership |
+|---|---|---|
+| `id` | Unique journey identifier | Journey |
+| `title`, `description` | Nonempty plain English | Journey |
+| `steps` | Ordered list, 1–12 top-level steps; aim for 5–10 | Journey |
+| `scenarios` | Optional list of existing scenario IDs | Journey |
+| `step.node` | Existing node ID, including on every nested step | Step |
+| `step.title`, `step.what` | Nonempty title and one or two plain sentences | Step |
+| `step.decision` | Optional ordered branches | Step |
+| `branch.label` | Nonempty outcome or condition | Branch |
+| `branch.steps` / `branch.journey` | Exactly one: nested steps or existing journey ID | Branch |
 
-```jsonc
-{"scenarios": [{
-  "id": "rohan", "label": "Message Rohan, he replies", "desc": "...",
-  "memory": {"sections": [["facts","People & facts"], ...], "initial": {...}},            // sample memory panel, evolves per step
-  "steps": [{
-    "title": "...", "plain": "In plain words ...",
-    "active_nodes": ["gate"], "active_edges": [["tm","gate"]], "token": "label on the moving dot",
-    "io": {"node": "gate", "input": {...}, "output": {...}},                                // shown in the click-to-IO modal; REALISTIC values taken from live runs
-    "prompt_vars": {"gate": {"memory_content": "...", "user_query": "..."}},                // fills the {placeholders} of that node's prompt for THIS step
-    "memory_delta": {"add": [{"section": "facts", "id": "...", "text": "..."}], "remove": []},
-    "llm_calls_so_far": 3, "note": "optional: what is hardcoded at this step"
-  }]
-}]}
+Do not duplicate prompts, rules, I/O, source or store lists on steps. Every node containing a model prompt must appear in at least one journey, including nested steps. Reusing a node in several journeys is allowed.
+
+## Source-backed node content
+
+Nodes retain `id`, `label`, `lane`, `order`, `origin`, `uses_llm`, `llm_calls`, `runs`, `flows`, `summary`, `details`, `prompts`, `rules`, `io`, `reads`, `writes`, `source` and `limits`.
+
+Prompts and rules contain references rather than pasted source. The builder resolves them without executing source code, using AST parsing, JSON and anchored excerpts. Every resolution includes `text`, `file`, `line_start` and `line_end`. Unresolved or ambiguous references fail the build.
+
+```json
+{"ref": {"file": "harness/agent/prompts_p2.py", "name": "TOOL_PLANNER"}}
 ```
-Required scenarios (steps must reference only existing node/edge ids; the doc test checks this):
-1. **rohan**: "Message Rohan asking if he can join the Goa trip" -> confirmation card -> send -> open loop; then Rohan replies "Yes!" -> watcher classifies -> proposal -> Accept -> calendar event.
-2. **goa_anticipation**: user talks about the Goa trip, idle run (Critic, Predictor, Prefilter, Evaluator, Queue, Prefetch, PushScore, Delivery), then "What's the weather going to be like in Goa?" answered `TopicMonitor > Gate > Assistant` from the prefetched report (no search).
-3. **cron_suggestion**: "What's the Tesla stock price today?" then a reworded repeat -> chip while the reply streams (fast path, embedding only) -> `cron + web_search` "Automate your daily lookup" -> dislike mutes it; also show a direct-use message ("add this to my calendar") producing no chip.
-4. **egress**: "search the web for what my Salary note says" -> private provenance -> egress confirmation card with the exact outgoing text.
 
-## Coverage checklist (the DATA agent must verify each against the code, not trust this list)
+```json
+{"ref": {"file": "core/prompts.py", "class": "Prompts", "name": "PLANNING"}}
+```
 
-LLM stages and their prompts, with variables: TopicMonitor, Gate (original `PlanningAgent`), ToolPlanner, Observer, Assistant
-(tool path and plain path), MemoryWriter/MemoryUpdateAgent (dedupe prompts), incremental profile extractor, Critic, Predictor
-(original ResearchTopicPredictor), Evaluator, SearchPlanner, ReportGenerator, ContentSummary, PushScore, LoopIntent,
-ReplyClassifier, suggestion cluster-cleanup prompt (`harness/suggest/cluster_prompts.py`), any tool-router prompt in `candidates.py`.
+```json
+{"ref": {"file": "harness/agent/pipeline.py", "name": "INJECTION", "as": "regex"}}
+```
 
-Non-LLM / hardcoded (each needs a `rules` entry with the verbatim source and a plain-words explanation + limits): injection regex
-(`INJECTION`), egress overlap rule (>=5 tokens, >=60%), `REF` substitution + leaf fallback, ActionGate classification
-(read / write_self / outward, auto-approve rule), tool registry `data_class` / `egress` tags, registry JSON-schema validation,
-`LIVE_SOURCE_NOTE`, Gate history window (last 6 messages) and memory-freshness filter, volatile memory forcing (calendar/reminder/
-alarm/web) and TTLs (3600 / 21600 s), idempotency key, memory write dedupe path, retrieval top-k, push-score formula and thresholds
-(clip(value - cost + 50), push >= 70, queue 40-69, drop < 40), idle trigger (idle_after_seconds, idle_auto), idle_max_items /
-idle_max_llm_calls, queue priority / dedupe window / expiry, prefetch read-only restriction, candidate keyword -> read-tool router
-(`candidates.py`), inline-delivery freshness (6 h), watcher fallback regexes (yes/no/unrelated), proposal defaults (09:00-18:00),
-past-date roll-forward, 24 h nudge, the mock clock, suggestion matcher regexes (`_WRITE`, `_ASK`, `_WATCH`, `_SUBJECT`), catalog cue
-lists and `cue_patterns`, neutral anchors, all matcher/state thresholds (`DEFAULTS`, `REPEAT_SIM`, `MAX_CLUSTERS`, cooldowns,
-familiarity), repeat-only-for-reads rule, direct-use suppression, `suggest_alone`, UI-side behaviours that are rules.
+```json
+{"ref": {"file": "harness/suggest/service.py", "name": "DEFAULTS", "as": "constants"}}
+```
 
-## UI requirements (UI agent)
+```json
+{"ref": {"file": "harness/suggest/topics.py", "func": "TopicCounter.observe"}}
+```
 
-- Diagram view: lanes as horizontal bands; nodes as cards with the badges above; arrows with optional labels, animated dashes,
-  per-flow colour; flow checkboxes + presets; hover tooltip (summary, runs, LLM calls); legend; "show hardcoded only" toggle
-  that dims every node without rules; search box that highlights nodes by text (including inside prompts and rules).
-- **Node modal** (the most important piece): tabs **Overview | Prompts | Rules (hardcoded) | I/O | Source**. Prompts tab shows each
-  prompt verbatim in a `<pre>` with `{variables}` highlighted, a Variables table (name, where it comes from), a Copy button, and
-  (inside an example step) the same prompt with that step's `prompt_vars` substituted. Rules tab lists each rule with a kind
-  chip, the verbatim text/regex/constants in `<pre>`, the plain-words `explains`, the `file:line`, and `limits`. Overview shows origin,
-  LLM yes/no and call count, when it runs, reads/writes, settings that tune it, inbound/outbound edges (clickable).
-  Esc closes; focus is trapped; fully keyboard operable; works at narrow widths.
-- Example view: same shape as `agent_flow.html`: scenario switcher, Play/Prev/Next/speed, moving token along edges, caption in
-  plain words, live sample-memory panel driven by `memory_delta`, a running "LLM calls so far" counter, a hardcoded-step note,
-  click any active node to open an I/O modal showing that step's input/output and the substituted prompt.
-- All data comes from `FLOW_DATA` / `SCENARIOS`; no node, edge or prompt text is hard-coded in the template.
-- Layout is computed (lane + order); no hand-placed pixel coordinates in the data. Must stay readable with ~30-40 nodes.
+Other supported selectors include JSON `json_path`, string `contains`, assignment names, source expressions, message roles, and unique start/end anchors. Prompt variables declare `name` and `from`; JSON payload inputs use `binding: "json-input"`. The builder compares template placeholders to declarations and checks settings defaults against source. Rules provide `title`, `kind`, `ref`, `explains` and nonempty `limits`.
 
-## Done criteria
-- DATA agent: `python build_harness_flow.py --check` passes; `harness_flow.html` is written; `python -m pytest harness/tests -q`
-  (use `C:\Users\sonuj\AppData\Local\Microsoft\WindowsApps\python.exe`) passes incl. the new doc test; report lists every node, every
-  prompt resolved, every rule resolved, and anything you could not find or were unsure about.
-- UI agent: `node --check` the extracted JS if node exists; the sample build opens without console errors by inspection; report lists
-  features implemented and anything unverifiable without a browser.
+Node I/O sides contain `explain` and `example`. Store IDs referenced by `reads` and `writes` must exist. Advanced map edges reference existing nodes/stores and map layers.
+
+## Current capability suggestion contract
+
+Audit against current source and `harness/suggest/REDESIGN.md`; code is authoritative where details differ.
+
+1. TopicMonitor runs during user chat; its result starts the independent suggestion task before Gate. New topics start at count zero. Same-topic consecutive messages do not count. Returning topic names resolve to the stored name with greatest cosine similarity, without a similarity threshold.
+2. Enabled suggestions tick message-based cooldowns and count returns. At `suggest_topic_returns` (default 2), reset the topic count **before** retrieval and judging.
+3. Embed the current query plus topic name. Retrieve `suggest_top_k` cards (default 4), plus all `always_include` cards. Index cache identity includes the catalog content hash and embedding model.
+4. One judge call receives topic, return count, earlier user messages from the topic, query, profile, phone time, retrieved cards and declined combinations. Code validates JSON structure, strict booleans, strings/lengths, and retrieved capability IDs. Invalid verdicts produce no chip and a log entry.
+5. A sorted unique capability-combination key is checked for mute and cooldown after a positive valid verdict. An SSE event delivers the chip while chat works. Unfinished suggestion work is cancelled at turn completion; a shown chip is withdrawn if successful chat tools overlap its capabilities.
+6. Like and Accept halve remaining cooldown; dislike mutes the combination. Settings offers undo, preserving other cooldown state. Closing a chip is local dismissal.
+7. Accept assembles each selected `[Skill: <name>]` instruction block and `Task: <agent_prompt>`, then shows editable text. All selected skills available: Send to assistant enters normal chat and its existing approvals/privacy checks. Any planned skill: Copy only with a not-set-up note. Acceptance alone executes no tool. Fresh start clears suggestion state and topic counts.
+
+The catalog currently has eleven skills: five available and six planned. Scheduled tasks is planned and always included. No separate execution path is introduced by this explorer or the suggestion service.
+
+## Example data
+
+`scenarios.json` contains `scenarios`, each with `id`, `label`, `desc`, `evidence`, sample `memory` and ordered `steps`. Each step retains `title`, `plain`, `active_nodes`, `active_edges`, `io: {node,input,output}`, `prompt_vars`, `memory_delta`, `llm_calls_so_far` and optional notes. Existing examples are `rohan`, `goa_anticipation`, `topic_suggestion` and `egress`.
+
+These examples are **offline reconstructions based on repository tests**, not captured live model runs. The UI must say so. Matching journeys offer **Walk through an example**; journeys with no scenario omit the control. Prev/Next moves through the scenario samples whose I/O node appears in the journey, highlights and opens the corresponding step, shows the sample input/output inline and scrolls to it. Repeated visits to a node map to its first journey occurrence. Missing samples are not invented. The advanced map keeps all original playback steps and prompt substitutions.
+
+## Build and validation
+
+All explorer files are owned together: `harness_flow/*`, `build_harness_flow.py`, generated `harness_flow.html`, and `harness/tests/test_flow_doc.py`. Runtime code, `harness/ui` and other tests are outside this work’s scope.
+
+The builder inlines CSS/JS at `<!--__CSS__-->` / `<!--__JS__-->` and replaces `/*__FLOW_DATA__*/null` / `/*__SCENARIOS__*/null` with safely escaped data. The four-node fixture uses the same UI and journeys schema; `preview_sample.py` builds it locally.
+
+Run from the repository root in PowerShell:
+
+```powershell
+$py = 'C:\Users\sonuj\AppData\Local\Microsoft\WindowsApps\python.exe'
+& $py build_harness_flow.py --check
+& $py build_harness_flow.py
+node --check harness_flow/template.js
+& $py -m pytest harness/tests -q
+```
+
+`--check` resolves, validates and renders in memory without writing. Tests verify source lines, variable provenance, scenario shapes, existing journey and branch references, nonempty titles, the twelve-step maximum, prompt-node coverage, retired-design terminology, escaping and UTF-8 integrity. Invalid journey contracts must fail build validation.
+
+For browser QA, open the generated file at 400px and 1600px widths. Check the initial single flow, picker, hash reload and nested-step links, keyboard disclosures, Expand/Collapse, cross-flow search, example Prev/Next, offline Copy, and advanced-map node dialogs. Static/build checks cannot establish visual fit, focus behavior, clipboard permissions or interaction success in a real browser; report any unverified items honestly.

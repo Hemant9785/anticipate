@@ -73,5 +73,37 @@
     {"from": "sqlite", "to": "gate", "label": "candidate memories", "flows": ["memory"], "when": "before planning", "carries": "Retrieved memory records with freshness metadata."},
     {"from": "sqlite", "to": "assistant", "label": "profile", "flows": ["memory"], "when": "before composing the answer", "carries": "The user's saved profile."}
   ],
-  "settings": [{"key": "auto_approve", "default": false, "meaning": "ActionGate allows write_self tools without confirmation when enabled. Outward actions still require confirmation."}]
+  "settings": [{"key": "auto_approve", "default": false, "meaning": "ActionGate allows write_self tools without confirmation when enabled. Outward actions still require confirmation."}],
+  "journeys": [
+    {
+      "id": "sample",
+      "title": "A sample conversation",
+      "description": "Explore a small example of the disclosure controls.",
+      "steps": [
+        {
+          "node": "tm",
+          "title": "Recognize the topic",
+          "what": "Decide whether the message continues or changes the current topic."
+        },
+        {
+          "node": "gate",
+          "title": "Check whether memory is enough",
+          "what": "Check whether fresh memory is sufficient or live tools are needed."
+        },
+        {
+          "node": "actiongate",
+          "title": "Review the action",
+          "what": "Require confirmation for outward actions and selected writes."
+        },
+        {
+          "node": "assistant",
+          "title": "Write the reply",
+          "what": "Write a concise answer using the profile, context, and live results."
+        }
+      ],
+      "scenarios": [
+        "calendar_sample"
+      ]
+    }
+  ]
 }

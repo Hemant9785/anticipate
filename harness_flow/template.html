@@ -11,14 +11,16 @@
   <a class="skip-link" href="#mainContent">Skip to explorer</a>
   <header>
     <div class="view-switch" role="group" aria-label="Choose view">
-      <button type="button" id="diagramButton" aria-pressed="true">Diagram view</button>
-      <button type="button" id="exampleButton" aria-pressed="false">Example view</button>
+      <button type="button" id="journeyButton" aria-pressed="true">Flows</button>
+      <button type="button" id="diagramButton" aria-pressed="false">Full map (advanced)</button>
+      <button type="button" id="exampleButton" aria-pressed="false" hidden>Map example</button>
     </div>
     <div class="heading"><h1 id="pageTitle">Harness flow explorer</h1><p id="pageIntro"></p></div>
   </header>
   <div class="layout">
     <aside class="sidebar" aria-label="Flow and display controls">
-      <h2>Flows <span>(combine freely)</span></h2><div id="flows"></div>
+      <div id="journeyPicker"><h2>Choose one flow</h2><nav id="journeyList" aria-label="Choose one flow"></nav><label for="journeySearch">Search steps, prompts and rules</label><input id="journeySearch" type="search" autocomplete="off" placeholder="Find a step or phrase"><div id="journeyResults" role="status"></div></div>
+      <div id="advancedControls" hidden><h2>Map layers <span>(combine freely)</span></h2><div id="flows"></div>
       <h2>Quick views</h2><div class="presets" id="presets"></div>
       <h2>Find a stage</h2>
       <label for="search">Search nodes, prompts &amp; rules</label>
@@ -41,8 +43,10 @@
       </div>
       <details class="inventory"><summary>Node index <span id="nodeCount"></span></summary><div id="nodeIndex"></div></details>
       <details class="inventory"><summary>Settings</summary><div id="settingsIndex"></div></details>
-    </aside>
+    </div></aside>
     <main id="mainContent" tabindex="-1">
+      <section id="journeyView" aria-label="Selected flow"></section>
+      <div id="advancedView" hidden>
       <section id="exampleControls" class="example-controls panel" aria-label="Example playback" hidden>
         <div class="scenario-row"><label for="scenarioSelect">Scenario</label><select id="scenarioSelect"></select></div>
         <p id="scenarioDescription" class="muted"></p>
@@ -81,6 +85,7 @@
           <h2>Sample memory</h2><p class="muted">Rebuilt from the initial state and changes through the selected step.</p>
           <div id="memoryBody" aria-live="polite" aria-atomic="true"></div>
         </aside>
+      </div>
       </div>
     </main>
   </div>

@@ -414,8 +414,8 @@
   async function copyToClipboard(text, pre, trigger) {
     let copied = false;
     try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); copied = true; } } catch (_) { /* file:// may deny Clipboard API */ }
-    if (!copied && !$('modal').hidden) {
-      const input = element('textarea', null, null, $('modal'));
+    if (!copied) {
+      const input = element('textarea', null, null, $('modal').hidden ? document.body : $('modal'));
       input.value = text;
       input.setAttribute('aria-label', 'Prompt copy buffer');
       Object.assign(input.style, { position: 'fixed', left: '-10000px', top: '0' });
@@ -424,12 +424,12 @@
       input.remove();
       if (trigger.isConnected) trigger.focus();
     }
-    if (copied) { $('copyStatus').textContent = 'Copied to clipboard.'; return; }
-    if (!pre.isConnected || $('modal').hidden) return;
+    if (copied) { trigger.textContent = 'Copied'; $('copyStatus').textContent = 'Copied to clipboard.'; return; }
+    if (!pre.isConnected) return;
     const range = document.createRange(); range.selectNodeContents(pre);
     const selection = window.getSelection();
     if (selection) { selection.removeAllRanges(); selection.addRange(range); }
-    $('copyStatus').textContent = 'Text selected. Press Ctrl+C (or Command+C) to copy.';
+    trigger.textContent = 'Selected: press Ctrl+C'; $('copyStatus').textContent = 'Text selected. Press Ctrl+C (or Command+C) to copy.';
   }
   function showModal() {
     hideTooltip(); stopPlayback(); cancelToken();
@@ -826,8 +826,8 @@
   }
 
   function bindEvents() {
-    $('diagramButton').addEventListener('click', () => setView(false));
-    $('exampleButton').addEventListener('click', () => setView(true));
+    $('diagramButton').addEventListener('click', () => { showExplorer(false); setView(false); layoutGraph(true); });
+    $('exampleButton').addEventListener('click', () => { showExplorer(false); setView(true); layoutGraph(true); });
     $('search').addEventListener('input', applyFilters);
     $('hardcodedOnly').addEventListener('change', applyFilters);
     $('showLabels').addEventListener('change', applyFilters);
@@ -889,5 +889,208 @@
     if (window.ResizeObserver) new ResizeObserver(resize).observe($('graphScroll'));
     else window.addEventListener('resize', resize);
   }
-  buildControls(); buildCards(); bindEvents(); layoutGraph(true); renderStep();
+
+  // Journeys share the same source-backed nodes and detail renderers as the map.
+  const journeys = list(data.journeys);
+  let selectedJourney = journeys[0];
+  let chosenExample = '';
+  let examplePosition = 0;
+  let walkthrough = [];
+  function disclosure(parent, title, render) {
+    const details = element('details', 'step-section', null, parent);
+    element('summary', null, title, details);
+    let built = false;
+    details.addEventListener('toggle', () => {
+      if (details.open && !built) { built = true; render(details); }
+    });
+    return details;
+  }
+  function showExplorer(isJourney) {
+    stopPlayback(); cancelToken(); hideTooltip();
+    $('journeyView').hidden = !isJourney;
+    $('advancedView').hidden = isJourney;
+    $('advancedControls').hidden = isJourney;
+    $('exampleButton').hidden = isJourney;
+    $('journeyButton').setAttribute('aria-pressed', str(isJourney));
+    $('diagramButton').setAttribute('aria-pressed', str(!isJourney && !exampleView));
+    $('exampleButton').setAttribute('aria-pressed', str(!isJourney && exampleView));
+  }
+  function journeyLink(journey, path = '') {
+    return '#flow=' + encodeURIComponent(journey.id) + (path ? '&step=' + encodeURIComponent(path) : '');
+  }
+  function visitJourney(journey, path = '') {
+    const hash = journeyLink(journey, path);
+    if (location.hash === hash) readJourneyHash();
+    else location.hash = hash;
+  }
+  function eachJourneyStep(steps, visit, prefix = '') {
+    list(steps).forEach((step, i) => {
+      const path = prefix + (i + 1);
+      visit(step, path);
+      list(step.decision).forEach((branch, b) => eachJourneyStep(branch.steps, visit, path + '.' + (b + 1) + '.'));
+    });
+  }
+  function readJourneyHash() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const journey = journeys.find(j => j.id === params.get('flow')) || journeys[0];
+    if (!journey) return;
+    if (selectedJourney !== journey) { chosenExample = ''; examplePosition = 0; }
+    selectedJourney = journey;
+    if (!params.get('flow')) history.replaceState(null, '', journeyLink(journey));
+    showExplorer(true); renderJourney();
+    const path = params.get('step');
+    if (path) {
+      const target = document.getElementById('journey-step-' + path);
+      if (target) {
+        target.open = true;
+        let parent = target.parentElement;
+        while (parent && parent !== $('journeyView')) {
+          if (parent.tagName === 'DETAILS') parent.open = true;
+          parent = parent.parentElement;
+        }
+        target.querySelector('summary').focus({preventScroll: true});
+        target.scrollIntoView({block: 'center', behavior: 'auto'});
+      }
+    }
+    for (const link of $('journeyList').querySelectorAll('a')) {
+      if (link.getAttribute('href') === journeyLink(journey)) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  function renderJourneyStep(step, path, parent) {
+    const node = nodeMap.get(step.node);
+    if (!node) return;
+    const card = element('details', 'journey-step', null, parent);
+    card.id = 'journey-step-' + path;
+    const summary = element('summary', null, null, card);
+    element('span', 'step-number', path, summary);
+    const copy = element('span', 'step-copy', null, summary);
+    element('strong', 'step-title', step.title, copy);
+    element('span', 'step-what', step.what, copy);
+    const badges = element('span', 'step-badges', null, copy);
+    chip(node.uses_llm ? 'LLM' : 'No LLM', 'llm-chip', badges);
+    if (list(node.rules).length) chip(list(node.rules).length + ' rules', 'hardcoded-chip', badges);
+    for (const [label, ids] of [['Reads', node.reads], ['Writes', node.writes]]) {
+      if (list(ids).length) {
+        const badge = chip(label + ' ' + ids.length + ' stores', '', badges);
+        badge.title = ids.map(id => nodeMap.get(id)?.label || id).join(', ');
+      }
+    }
+    const body = element('div', 'step-body', null, card);
+    const permalink = element('a', 'step-link', 'Link to this step', body);
+    permalink.href = journeyLink(selectedJourney, path);
+    disclosure(body, 'What goes in / comes out', panel => renderIO(panel, node, null));
+    if (list(node.prompts).length) disclosure(body, 'Prompt sent to the model', panel => renderPrompts(panel, node, null));
+    if (list(node.rules).length) disclosure(body, 'Hardcoded rules', panel => {
+      for (const rule of node.rules) disclosure(panel, rule.title, rulePanel => {
+        element('p', null, rule.explains, rulePanel);
+        renderLimits(rulePanel, rule.limits);
+        disclosure(rulePanel, 'Verbatim code', codePanel => {
+          const source = resolved(rule);
+          if (source) promptBlock(codePanel, rule.title, source.text, null);
+          sourceLine(codePanel, rule);
+        });
+      });
+      renderLimits(panel, node.limits);
+    });
+    disclosure(body, 'Where in the code', panel => renderSource(panel, node));
+    // Decisions remain readable without opening technical details.
+    if (list(step.decision).length) {
+      const branches = element('div', 'journey-branches', null, parent);
+      step.decision.forEach((branch, b) => {
+        const box = element('section', 'journey-branch', null, branches);
+        element('p', 'branch-label', branch.label, box);
+        if (branch.journey) {
+          const target = journeys.find(j => j.id === branch.journey);
+          if (target) element('a', null, target.title, box).href = journeyLink(target);
+        }
+        list(branch.steps).forEach((child, i) => renderJourneyStep(child, path + '.' + (b + 1) + '.' + (i + 1), box));
+      });
+    }
+  }
+  function renderJourney() {
+    const parent = $('journeyView'); parent.replaceChildren();
+    element('p', 'kicker', 'One flow at a time', parent);
+    element('h2', null, selectedJourney.title, parent);
+    element('p', 'journey-description', selectedJourney.description, parent);
+    const toolbar = element('div', 'journey-toolbar', null, parent);
+    button('Expand all steps', toolbar, () => parent.querySelectorAll('.journey-step').forEach(d => { d.open = true; }));
+    button('Collapse all', toolbar, () => parent.querySelectorAll('details').forEach(d => { d.open = false; }));
+    const matching = scenarios.filter(s => list(selectedJourney.scenarios).includes(s.id));
+    if (matching.length) {
+      const controls = element('div', 'journey-example panel', null, parent);
+      const label = element('label', null, 'Walk through an example ', controls);
+      const select = element('select', null, null, label);
+      select.setAttribute('aria-label', 'Walk through an example');
+      element('option', null, 'Choose an example', select).value = '';
+      for (const scenario of matching) element('option', null, scenario.label, select).value = scenario.id;
+      select.value = chosenExample;
+      select.addEventListener('change', () => { chosenExample = select.value; examplePosition = 0; renderJourney(); });
+      const scenario = matching.find(s => s.id === chosenExample);
+      if (scenario) {
+        element('p', 'muted', 'Offline reconstruction from repository tests; these values are illustrative, not a captured live run.', controls);
+        const paths = [];
+        eachJourneyStep(selectedJourney.steps, (step, path) => paths.push({node: step.node, path}));
+        walkthrough = list(scenario.steps).map(sample => ({sample, path: paths.find(p => p.node === sample.io?.node)?.path})).filter(x => x.path);
+        examplePosition = Math.max(0, Math.min(examplePosition, walkthrough.length - 1));
+        const prev = button('Prev', controls, () => moveExample(-1)); prev.disabled = examplePosition <= 0;
+        const next = button('Next', controls, () => moveExample(1)); next.disabled = examplePosition >= walkthrough.length - 1;
+        element('span', 'muted', ` ${examplePosition + 1} / ${walkthrough.length}`, controls);
+      } else walkthrough = [];
+    } else walkthrough = [];
+    const timeline = element('div', 'journey-timeline', null, parent);
+    selectedJourney.steps.forEach((step, i) => renderJourneyStep(step, str(i + 1), timeline));
+    showExampleStep(false);
+  }
+  function moveExample(delta) {
+    examplePosition += delta;
+    renderJourney(); showExampleStep(true);
+  }
+  function showExampleStep(scroll) {
+    const entry = walkthrough[examplePosition];
+    if (!entry) return;
+    const card = document.getElementById('journey-step-' + entry.path);
+    if (!card) return;
+    card.classList.add('example-current'); card.open = true;
+    for (let parent = card.parentElement; parent && parent !== $('journeyView'); parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    // renderJourney() may already have drawn this sample: replace it rather than stacking a second copy.
+    $('journeyView').querySelectorAll('.inline-example').forEach(node => node.remove());
+    const sample = element('section', 'inline-example', null, card.querySelector('.step-body'));
+    element('h3', null, entry.sample.title, sample);
+    element('p', null, entry.sample.plain, sample);
+    ioPair(sample, entry.sample.io.input, entry.sample.io.output);
+    if (scroll) card.scrollIntoView({block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
+  }
+  function searchJourneys() {
+    const query = $('journeySearch').value.trim().toLocaleLowerCase();
+    const results = $('journeyResults'); results.replaceChildren();
+    if (!query) return;
+    let count = 0;
+    for (const journey of journeys) eachJourneyStep(journey.steps, (step, path) => {
+      const node = nodeMap.get(step.node);
+      if (!JSON.stringify([step, node]).toLocaleLowerCase().includes(query)) return;
+      count++;
+      const link = element('a', 'search-result', journey.title + ' / ' + step.title, results);
+      link.href = journeyLink(journey, path);
+      link.addEventListener('click', event => { event.preventDefault(); visitJourney(journey, path); });
+    });
+    if (!count) element('p', null, 'No matching steps.', results);
+  }
+  function initJourneys() {
+    for (const journey of journeys) {
+      const link = element('a', 'journey-choice', null, $('journeyList'));
+      link.href = journeyLink(journey);
+      element('strong', null, journey.title, link);
+      element('span', null, journey.description, link);
+      link.addEventListener('click', event => { event.preventDefault(); visitJourney(journey); });
+    }
+    $('journeyButton').addEventListener('click', () => readJourneyHash());
+    $('journeySearch').addEventListener('input', searchJourneys);
+    window.addEventListener('hashchange', readJourneyHash);
+    readJourneyHash();
+  }
+
+  buildControls(); buildCards(); bindEvents(); layoutGraph(true); renderStep(); initJourneys();
 })();

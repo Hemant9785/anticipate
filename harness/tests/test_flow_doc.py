@@ -251,3 +251,67 @@ def test_utf8_payloads_are_clean(documents):
     resolved = build.validate(*documents)
     html = build.render(resolved, documents[1])
     assert not any(fragment in html for fragment in bad)
+
+
+def test_journeys_cover_prompts_and_link_only_existing_content(documents):
+    flow, scenarios = documents
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    journeys = {j["id"]: j for j in flow["journeys"]}
+    scenario_ids = {s["id"] for s in scenarios["scenarios"]}
+    assert len(journeys) == 7
+    covered = set()
+
+    def walk(steps):
+        for step in steps:
+            assert step["node"] in nodes
+            assert step["title"].strip() and step["what"].strip()
+            assert not {"prompts", "rules", "io", "source"}.intersection(step), "Use node content, not copies"
+            covered.add(step["node"])
+            for branch in step.get("decision", []):
+                assert branch["label"].strip()
+                assert bool(branch.get("steps")) != bool(branch.get("journey"))
+                if branch.get("journey"):
+                    assert branch["journey"] in journeys
+                walk(branch.get("steps", []))
+
+    for journey in journeys.values():
+        assert journey["title"].strip() and journey["description"].strip()
+        assert 1 <= len(journey["steps"]) <= 12
+        assert set(journey.get("scenarios", [])) <= scenario_ids
+        walk(journey["steps"])
+    assert {n["id"] for n in nodes.values() if n["prompts"]} <= covered
+
+
+@pytest.mark.parametrize("term", ["cluster", "fast path", "fast-path", "fast_path", "matcher", "cue_patterns", "neutral anchors", "parallel suggestions"])
+def test_obsolete_suggestion_design_terms_are_absent(documents, term):
+    assert term not in json.dumps(documents[0], ensure_ascii=False).lower()
+
+
+@pytest.mark.parametrize("damage", ["node", "journey", "coverage", "length", "title"])
+def test_invalid_journeys_fail_build_validation(documents, damage):
+    flow, scenarios = copy.deepcopy(documents)
+    journey = flow["journeys"][0]
+    if damage == "node":
+        journey["steps"][0]["node"] = "missing-node"
+    elif damage == "journey":
+        journey["steps"][0]["decision"] = [{"label": "Go elsewhere", "journey": "missing-journey"}]
+    elif damage == "coverage":
+        flow["journeys"] = [journey]
+        for step in journey["steps"]:
+            step.pop("decision", None)
+    elif damage == "length":
+        journey["steps"] *= 3
+    else:
+        journey["steps"][0]["title"] = " "
+    with pytest.raises(AssertionError):
+        build.validate(flow, scenarios)
+
+
+def test_no_apostrophes_lost_to_a_question_mark():
+    """A shell encoding step once turned typographic apostrophes into '?' ("assistant?s")."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "harness_flow"
+    for name in ("flow.json", "scenarios.json"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert not re.findall(r"[A-Za-z]\?s\b", text), name

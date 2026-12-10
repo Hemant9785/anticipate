@@ -124,14 +124,6 @@
       ]
     },
     {
-      "id": "sidecar",
-      "label": "Parallel suggestions",
-      "flows": [
-        "chat",
-        "suggest"
-      ]
-    },
-    {
       "id": "controls",
       "label": "Fresh start + settings",
       "flows": [
@@ -3829,7 +3821,7 @@
           },
           "explains": "Elapsed>=follow_up_after_hours*3600 stages a message_draft and sets nudged=true.",
           "limits": [
-            "Loop stays open; no recurring Cron or automatic outward send."
+            "The loop stays open until a reply or a later user action."
           ]
         }
       ],
@@ -8871,11 +8863,449 @@
   ],
   "uncertainties": [
     "Scenarios are deterministic offline reconstructions from repo tests/README stories, not captured live Ollama. IDs, timings, scores, generated prose and vectors are illustrative; API fields follow code.",
-    "design.md describes parallel execution, Observer replanning, thread matching, confidence gates and Cron jobs that are not implemented in this phone harness.",
+    "The broader design document includes execution features that this phone harness does not implement; source references here describe current behavior.",
     "No tool-router LLM prompt exists in candidates.py; core DUPLICATE_DECISION/KNOWLEDGE_MERGE are unused by MemoryUpdateAgent, which uses inline prompts.",
     "Original NeedPredictor, TopicMonitorAgent helper prompts, PushScoreAgent/ResearchValueEvaluator wrappers, initiative/simulator/staleness prompts and production SearchService are not invoked by the phone harness.",
     "Only staged proposals get automatic knowledge pointers. No harness procedure-memory writer exists.",
     "README idle_auto and staged artifact ID descriptions differ from code: default false and staged_ only on Chroma pointer IDs.",
     "Live network/model behavior and actual UI rendering are not established by the data-agent offline tests."
+  ],
+  "journeys": [
+    {
+      "id": "chat",
+      "title": "A chat message",
+      "description": "Follow a message from typing to the assistant’s reply.",
+      "steps": [
+        {
+          "node": "ingress",
+          "title": "Send your message",
+          "what": "The phone starts a chat turn and prepares to show progress and the reply."
+        },
+        {
+          "node": "retrieve",
+          "title": "Read relevant memories",
+          "what": "The assistant gathers saved context, related facts, your profile and fresh saved reports."
+        },
+        {
+          "node": "tm",
+          "title": "Recognize the topic",
+          "what": "A model decides whether you are continuing, returning to, or starting a topic.",
+          "decision": [
+            {
+              "label": "A topic result can also start a capability suggestion",
+              "journey": "suggest"
+            }
+          ]
+        },
+        {
+          "node": "gate",
+          "title": "Decide whether memory is enough",
+          "what": "A model checks whether the saved information can answer your question.",
+          "decision": [
+            {
+              "label": "Memory is enough: answer now",
+              "steps": [
+                {
+                  "node": "assistant",
+                  "title": "Answer from memory",
+                  "what": "The assistant uses the saved context to write a reply."
+                }
+              ]
+            },
+            {
+              "label": "More information may be needed: plan tools",
+              "journey": "tools"
+            }
+          ]
+        },
+        {
+          "node": "assistant",
+          "title": "Write the reply",
+          "what": "The assistant answers from memory or actual tool results; an empty tool plan can also lead to a direct answer."
+        },
+        {
+          "node": "writer",
+          "title": "Save useful information",
+          "what": "Supported facts and conversation information are written back for future turns.",
+          "decision": [
+            {
+              "label": "See what is saved and how it is reused",
+              "journey": "memory"
+            }
+          ]
+        },
+        {
+          "node": "phone_ui",
+          "title": "Read the reply",
+          "what": "The phone displays the final answer and any approval or proposal cards."
+        }
+      ],
+      "scenarios": [
+        "goa_anticipation",
+        "egress",
+        "rohan"
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "Running tools",
+      "description": "See how plans become approved actions, with privacy checks.",
+      "steps": [
+        {
+          "node": "planner",
+          "title": "Plan the work",
+          "what": "A model proposes up to five steps, or an empty plan when no tool is needed."
+        },
+        {
+          "node": "registry",
+          "title": "Check the available tools",
+          "what": "Tool definitions describe allowed arguments, action types and which data leaves the phone."
+        },
+        {
+          "node": "executor",
+          "title": "Prepare each step",
+          "what": "Steps run in dependency order; references are replaced with earlier results. Missing or failed dependencies stop the work."
+        },
+        {
+          "node": "egress",
+          "title": "Check what would leave the phone",
+          "what": "The harness checks prepared arguments for private information and identifies the exact outgoing text."
+        },
+        {
+          "node": "actiongate",
+          "title": "Ask when approval is needed",
+          "what": "Reads are approved automatically; outward actions and private outgoing data need review. Personal writes depend on your setting.",
+          "decision": [
+            {
+              "label": "Rejected or blocked: stop this work",
+              "steps": [
+                {
+                  "node": "assistant",
+                  "title": "Explain the outcome",
+                  "what": "The assistant reports what happened without claiming rejected work succeeded."
+                }
+              ]
+            },
+            {
+              "label": "Approved: use the reviewed arguments",
+              "steps": [
+                {
+                  "node": "executor",
+                  "title": "Run the approved action",
+                  "what": "The tool receives the approved arguments exactly as reviewed."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "node": "web",
+          "title": "Fetch public information when requested",
+          "what": "A web search returns titles, links and snippets as untrusted evidence."
+        },
+        {
+          "node": "observer",
+          "title": "Read the actual results",
+          "what": "A model extracts supported facts from the returned tool results."
+        },
+        {
+          "node": "assistant",
+          "title": "Explain what happened",
+          "what": "The reply uses actual results and only claims completion when a tool reported success."
+        }
+      ],
+      "scenarios": [
+        "egress",
+        "rohan"
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "What is remembered",
+      "description": "Understand what is saved and what comes back into later answers.",
+      "steps": [
+        {
+          "node": "writer",
+          "title": "Attach context to facts",
+          "what": "Observed facts receive source identity, privacy information and freshness metadata."
+        },
+        {
+          "node": "dedupe",
+          "title": "Avoid saving the same fact twice",
+          "what": "Stable identities and hashes handle exact repeats; model checks help with similar records."
+        },
+        {
+          "node": "profile",
+          "title": "Update the personal context",
+          "what": "A model extracts profile changes, explicit facts and a running summary from the turn."
+        },
+        {
+          "node": "history",
+          "title": "Keep the conversation",
+          "what": "The harness saves topic conversations and the twenty recent turns."
+        },
+        {
+          "node": "retrieve",
+          "title": "Find context for the next message",
+          "what": "Retrieval combines the original memory search with ranked facts, profile and fresh hits."
+        },
+        {
+          "node": "gate",
+          "title": "Check whether saved context can answer",
+          "what": "The answer check filters stale information and can require live data instead."
+        }
+      ],
+      "scenarios": [
+        "goa_anticipation"
+      ]
+    },
+    {
+      "id": "idle",
+      "title": "Idle time",
+      "description": "Follow how the assistant prepares for a possible next need.",
+      "steps": [
+        {
+          "node": "idle_trigger",
+          "title": "Start when the phone is idle",
+          "what": "A manual action or the enabled idle timer starts work within configured limits."
+        },
+        {
+          "node": "critic",
+          "title": "Look for missing information",
+          "what": "A model reviews context to identify gaps that could matter next."
+        },
+        {
+          "node": "predictor",
+          "title": "Predict a few useful needs",
+          "what": "A model proposes up to three possible next needs."
+        },
+        {
+          "node": "router",
+          "title": "Choose a way to read information",
+          "what": "Visible keyword rules map predicted needs to read tools."
+        },
+        {
+          "node": "prefilter",
+          "title": "Remove unsuitable ideas",
+          "what": "Rules remove unsafe, invalid, low confidence or already known needs."
+        },
+        {
+          "node": "evaluator",
+          "title": "Judge which ideas are worth preparing",
+          "what": "A model scores the remaining candidates before they enter the work queue."
+        },
+        {
+          "node": "queue",
+          "title": "Choose the next item",
+          "what": "The queue orders pending work and keeps checkpoints so paused work can resume."
+        },
+        {
+          "node": "prefetch",
+          "title": "Gather evidence without making changes",
+          "what": "Idle work uses read tools and stores a report for up to six hours.",
+          "decision": [
+            {
+              "label": "Read the web",
+              "steps": [
+                {
+                  "node": "searchplanner",
+                  "title": "Plan search queries",
+                  "what": "A model proposes queries for the predicted need."
+                },
+                {
+                  "node": "report",
+                  "title": "Write a report",
+                  "what": "A model summarizes the search snippets."
+                }
+              ]
+            },
+            {
+              "label": "Read a phone app",
+              "steps": [
+                {
+                  "node": "content_summary",
+                  "title": "Summarize the app result",
+                  "what": "A model summarizes the directly acquired app data."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "node": "pushscore",
+          "title": "Decide how useful the result is",
+          "what": "A model estimates value and cost; a fixed formula chooses push, queue or drop."
+        },
+        {
+          "node": "delivery",
+          "title": "Surface a useful result",
+          "what": "The harness records the decision and can add a fresh matching queued summary to a later reply."
+        }
+      ],
+      "scenarios": [
+        "goa_anticipation"
+      ]
+    },
+    {
+      "id": "loops",
+      "title": "A message, a reply, a proposal",
+      "description": "Follow an outgoing message through a suggested follow-up action.",
+      "steps": [
+        {
+          "node": "actiongate",
+          "title": "Review the outgoing message",
+          "what": "Sending to another person requires your approval."
+        },
+        {
+          "node": "loops",
+          "title": "Remember the answer being awaited",
+          "what": "After a successful confirmed send, a model identifies the expected reply and creates an open follow-up."
+        },
+        {
+          "node": "watcher",
+          "title": "Notice an incoming reply",
+          "what": "The watcher matches the sender to open follow-ups; unanswered loops can get one timeout nudge."
+        },
+        {
+          "node": "classifier",
+          "title": "Understand the reply",
+          "what": "A model classifies the answer and extracts a possible date or time; fallback rules handle model failure."
+        },
+        {
+          "node": "proposals",
+          "title": "Stage a proposal",
+          "what": "The harness stores a draft separately from real app data; dates and default hours follow visible rules."
+        },
+        {
+          "node": "phone_ui",
+          "title": "Review before anything changes",
+          "what": "You can accept or dismiss the proposal. Acceptance applies the staged action; dismissal leaves app data untouched."
+        }
+      ],
+      "scenarios": [
+        "rohan"
+      ]
+    },
+    {
+      "id": "suggest",
+      "title": "Capability suggestion",
+      "description": "See why a chip appears and what accepting it actually does.",
+      "steps": [
+        {
+          "node": "tm",
+          "title": "Recognize a return to a topic",
+          "what": "The suggestion service receives the topic result from the chat’s topic model."
+        },
+        {
+          "node": "suggest_topics",
+          "title": "Count returns, not consecutive messages",
+          "what": "New topics start at zero. A returning topic is matched to a stored name by embedding similarity and its count increases."
+        },
+        {
+          "node": "suggest_service",
+          "title": "Check whether a suggestion is due",
+          "what": "When returns reach suggest_topic_returns, the count resets before retrieval and judging. Disabled suggestions and failures leave chat unaffected."
+        },
+        {
+          "node": "suggest_catalog",
+          "title": "Read the skill catalog",
+          "what": "Declarative skill cards describe available and planned capabilities and the instructions used after acceptance."
+        },
+        {
+          "node": "suggest_retrieval",
+          "title": "Retrieve a few relevant skills",
+          "what": "Embedding search selects the top-k cards and adds every always_include card."
+        },
+        {
+          "node": "suggest_judge",
+          "title": "Ask one model whether to offer help",
+          "what": "One model call sees the query, topic, profile, recent messages, time, retrieved cards and declined combinations."
+        },
+        {
+          "node": "suggest_state",
+          "title": "Validate and check feedback",
+          "what": "Code checks structure, selected IDs and text limits, then mute and cooldown rules decide whether the combination may appear.",
+          "decision": [
+            {
+              "label": "Invalid, declined or cooling down: no offer",
+              "steps": [
+                {
+                  "node": "suggest_service",
+                  "title": "Continue the chat",
+                  "what": "No chip is delivered; invalid verdicts get a log entry."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "node": "suggest_chip",
+          "title": "Show an optional offer",
+          "what": "An SSE event displays the chip during chat. Like adjusts cooldown; dislike mutes the combination, with undo in Settings. The chip can be withdrawn if chat used that capability’s tool."
+        },
+        {
+          "node": "suggest_accept",
+          "title": "Review the assembled request",
+          "what": "Accept combines selected skill text with the proposed task and records a like.",
+          "decision": [
+            {
+              "label": "All selected skills are available: edit and send through normal chat",
+              "journey": "chat"
+            },
+            {
+              "label": "Any selected skill is planned: Copy only",
+              "steps": [
+                {
+                  "node": "suggest_accept",
+                  "title": "Copy for later",
+                  "what": "The preview explains that the capability is not set up; acceptance does not execute it."
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "scenarios": [
+        "topic_suggestion"
+      ]
+    },
+    {
+      "id": "controls",
+      "title": "Settings and Fresh start",
+      "description": "Change behavior, inspect time and clear saved state.",
+      "steps": [
+        {
+          "node": "settings",
+          "title": "Change the live settings",
+          "what": "Settings control models, approval behavior, idle work and suggestions, including return and retrieval limits."
+        },
+        {
+          "node": "llm",
+          "title": "Use the selected model connection",
+          "what": "Chat, idle work and older agents share model transport; a repair prompt may be used when JSON parsing fails."
+        },
+        {
+          "node": "clock",
+          "title": "Check the phone’s time",
+          "what": "Prompts, app actions, freshness checks and nudges share the phone clock."
+        },
+        {
+          "node": "suggest_state",
+          "title": "Undo a muted suggestion",
+          "what": "Settings lists muted capability combinations so you can unmute one."
+        },
+        {
+          "node": "maintenance",
+          "title": "Choose what to clear",
+          "what": "Fresh start clears the selected phone, memory, chat and agent state; a full reset clears suggestion feedback and topic counts too."
+        },
+        {
+          "node": "phone_ui",
+          "title": "Continue with the updated phone",
+          "what": "The interface shows the current settings and state after your changes."
+        }
+      ],
+      "scenarios": []
+    }
   ]
 }

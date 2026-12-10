@@ -240,6 +240,28 @@ def validate(flow, scenarios, root: Path = ROOT):
         for rule in node.get("rules", []):
             assert rule.get("ref") or rule.get("explains", "").strip(), (node["id"], rule)
             assert rule.get("explains", "").strip() and rule.get("limits"), (node["id"], rule)
+    journeys = {j["id"]: j for j in resolved.get("journeys", [])}
+    assert journeys, "At least one journey is required"
+    assert len(journeys) == len(resolved["journeys"]), "Duplicate journey IDs"
+    covered = set()
+    scenario_ids = {s["id"] for s in scenarios["scenarios"]}
+    def check_steps(steps):
+        for step in steps:
+            assert step["node"] in nodes, step
+            assert step.get("title", "").strip() and step.get("what", "").strip(), step
+            covered.add(step["node"])
+            for branch in step.get("decision", []):
+                assert branch.get("label", "").strip(), branch
+                assert bool(branch.get("steps")) != bool(branch.get("journey")), branch
+                if branch.get("journey"):
+                    assert branch["journey"] in journeys, branch
+                check_steps(branch.get("steps", []))
+    for journey in journeys.values():
+        assert journey.get("title", "").strip() and journey.get("description", "").strip(), journey
+        assert 1 <= len(journey["steps"]) <= 12, journey["id"]
+        assert set(journey.get("scenarios", [])) <= scenario_ids, journey["id"]
+        check_steps(journey["steps"])
+    assert {n["id"] for n in nodes.values() if n.get("prompts")} <= covered, "Prompt node missing from journeys"
     ids = set()
     for scenario in scenarios["scenarios"]:
         assert scenario["id"] not in ids, "Duplicate scenario ID"
