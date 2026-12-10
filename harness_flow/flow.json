@@ -74,7 +74,7 @@
       "id": "suggest",
       "label": "Capability sidecar",
       "color": "#0891b2",
-      "desc": "Topic return counter, catalog retrieval, one LLM judge, optional chip and reviewed Accept."
+      "desc": "Topic follow-up counter, catalog retrieval, one LLM judge, optional chip and reviewed Accept."
     },
     {
       "id": "controls",
@@ -176,14 +176,14 @@
           ]
         },
         {
-          "title": "Cancel a slow suggestion task",
+          "title": "Post-reply suggestion lifecycle",
           "kind": "heuristic",
           "ref": {
             "file": "harness/server.py",
-            "func": "_settle_suggestion",
+            "func": "chat",
             "lines": "auto"
           },
-          "explains": "Cancels unfinished sidecar work at chat completion so it cannot hold up the reply.",
+          "explains": "Save the reply, release the chat coordinator, judge, emit an optional suggestion and then done. Ignore stale suggestions when a newer message arrives.",
           "limits": [
             "An embedding HTTP call already running in a worker thread may continue."
           ]
@@ -4139,7 +4139,7 @@
             "func": "put_settings",
             "lines": "auto"
           },
-          "explains": "suggest_enabled must be bool; suggest_topic_returns integer >=1 and suggest_top_k integer 1-10 (bool rejected); other budgets and limits are source validated.",
+          "explains": "suggest_enabled must be bool; suggest_topic_followups integer >=1 and suggest_top_k integer 1-10 (bool rejected); other budgets and limits are source validated.",
           "limits": [
             "Unknown keys persist and other boolean flags are not rigorously checked."
           ]
@@ -4775,18 +4775,18 @@
     },
     {
       "id": "suggest_topics",
-      "label": "Topic return counter",
+      "label": "Topic follow-up counter",
       "lane": "suggest",
       "order": 0,
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
-      "summary": "New topics start at zero; only returns increment.",
-      "details": "TopicMonitor runs first, then the pipeline invokes on_topic before Gate. Returning names resolve to the stored name with highest cosine similarity, with no threshold because TopicMonitor already decided this is a return.",
+      "summary": "New topics start at zero; every later message on that topic increments.",
+      "details": "After the reply, use TopicMonitor output and the pre-turn current topic captured by the pipeline. Resolve returning names by highest embedding similarity.",
       "prompts": [],
       "rules": [
         {
@@ -4797,7 +4797,7 @@
             "func": "TopicCounter.observe",
             "lines": "auto"
           },
-          "explains": "New topic count is 0. Same-topic messages do not count as returns. Resolve a returning name by best name-embedding similarity, then increment.",
+          "explains": "Create new topics at 0. Increment every stored topic on same-topic, resolved returning-topic or existing new_topic messages.",
           "limits": [
             "Incorrect TopicMonitor decisions or embedding matches can count the wrong topic."
           ]
@@ -4807,10 +4807,10 @@
           "kind": "heuristic",
           "ref": {
             "file": "harness/suggest/service.py",
-            "func": "SuggestService.on_topic",
+            "func": "SuggestService.after_reply",
             "lines": "auto"
           },
-          "explains": "When enabled, tick cooldowns and observe. A returning count >= suggest_topic_returns triggers and resets that count to 0 BEFORE retrieval and judging. Otherwise no judge call.",
+          "explains": "When follow-ups reach suggest_topic_followups (default 2), reset to 0 before retrieval and judging.",
           "limits": [
             "A reset occurs even if retrieval fails, the judge declines, or cooldown later suppresses the chip."
           ]
@@ -4823,7 +4823,7 @@
             "func": "AgentPipeline.run",
             "lines": "auto"
           },
-          "explains": "Invoke optional on_topic after TopicMonitor and before Gate; hook exceptions are isolated.",
+          "explains": "Return topic_result and previous_topic alongside tools_used; capture previous_topic before conversation saving changes memory.",
           "limits": [
             "TopicMonitor is an LLM and can misclassify."
           ]
@@ -4836,7 +4836,7 @@
             "func": "chat",
             "lines": "auto"
           },
-          "explains": "Create the sidecar task from on_topic while normal chat continues. Settle it at turn end.",
+          "explains": "Save the reply and release chat coordinator ownership before judging. Emit final, optional suggestion, then done.",
           "limits": [
             "Task scheduling does not guarantee a chip before the reply finishes."
           ]
@@ -4872,7 +4872,7 @@
         },
         {
           "file": "harness/suggest/service.py",
-          "symbol": "SuggestService.on_topic"
+          "symbol": "SuggestService.after_reply"
         },
         {
           "file": "harness/agent/pipeline.py",
@@ -4884,7 +4884,7 @@
         }
       ],
       "limits": [
-        "Same-topic consecutive messages do not increase returns."
+        "TopicMonitor or embedding mistakes can count the wrong topic."
       ]
     },
     {
@@ -4895,7 +4895,7 @@
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
@@ -5112,18 +5112,18 @@
     },
     {
       "id": "suggest_retrieval",
-      "label": "Top-k + always_include",
+      "label": "Top-k + always_include + used tools",
       "lane": "suggest",
       "order": 2,
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
-      "summary": "Rank capability vectors and append every always_include entry.",
-      "details": "Embed current user_query plus newline plus resolved topic. Rank cosine similarity against name + short_desc + ideas. Default suggest_top_k is 4; always_include can make the result longer.",
+      "summary": "Rank cards, then union always_include and capabilities declaring tools used this turn.",
+      "details": "Embed query and topic. Top-k defaults to 4. Append all always_include cards and every catalog capability whose declared tools intersect tools_used, without duplicates.",
       "prompts": [],
       "rules": [
         {
@@ -5160,7 +5160,7 @@
             "func": "CapabilityIndex.top",
             "lines": "auto"
           },
-          "explains": "Cosine-rank top k then append always_include entries without duplicates.",
+          "explains": "Embed query and topic. Top-k defaults to 4. Append all always_include cards and every catalog capability whose declared tools intersect tools_used, without duplicates.",
           "limits": [
             "Retrieval is similarity ranking, not a semantic guarantee."
           ]
@@ -5282,11 +5282,11 @@
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json (up to 2 model calls on parse retry)",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
-      "summary": "One LLM verdict identifies a repeated need or declines.",
+      "summary": "One post-reply verdict offers help with the need shown by several topic messages.",
       "details": "CAPABILITY_SUGGESTER is shown verbatim from prompts.py. Judge JSON-serializes input values except capability_cards. Output is structurally validated; no user-text heuristics decide whether a need is worth suggesting.",
       "prompts": [
         {
@@ -5302,8 +5302,8 @@
               "from": "TopicCounter resolved stored topic name"
             },
             {
-              "name": "returns",
-              "from": "Observed return count before reset (default trigger 2)"
+              "name": "followups",
+              "from": "Observed follow-up count before reset; default trigger 2"
             },
             {
               "name": "recent",
@@ -5311,7 +5311,7 @@
             },
             {
               "name": "user_query",
-              "from": "Current user chat message passed through pipeline on_topic"
+              "from": "Current user query, after the harness has replied"
             },
             {
               "name": "user_profile",
@@ -5328,6 +5328,14 @@
             {
               "name": "declined",
               "from": "Muted combination keys from SuggestService.muted()"
+            },
+            {
+              "name": "assistant_response",
+              "from": "Completed assistant reply capped by suggest_reply_max_chars (default 4000)"
+            },
+            {
+              "name": "tools_used",
+              "from": "Successful tools_used returned by the pipeline this turn"
             }
           ],
           "note": "One module constant; all fields except capability_cards are JSON serialized by Judge.run."
@@ -5396,7 +5404,7 @@
           },
           "explains": "Manual live probes cover repeated lookups, exploration, different writes and different requests; never run in pytest.",
           "limits": [
-            "The judge is an LLM and over-suggests on exploration; probes do not guarantee behavior."
+            "Model output varies; probes do not guarantee behavior."
           ]
         },
         {
@@ -5417,7 +5425,11 @@
         "input": {
           "example": {
             "topic": "Tesla stock",
-            "returns": 2,
+            "followups": 2,
+            "assistant_response": "Latest stock information.",
+            "tools_used": [
+              "web_search"
+            ],
             "declined": []
           },
           "explain": "Representative input at this boundary."
@@ -5463,8 +5475,7 @@
         }
       ],
       "limits": [
-        "The judge is an LLM and over-suggests on exploration.",
-        "chat_json can retry malformed JSON once."
+        "Model relevance is uncertain; chat_json can retry malformed JSON once."
       ]
     },
     {
@@ -5475,7 +5486,7 @@
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
@@ -5692,12 +5703,12 @@
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
       "summary": "Emit an optional suggestion; never execute it.",
-      "details": "Validated, allowed verdict becomes one suggestion SSE event. title is user_msg; reason is pattern. A generation guard prevents old work showing after Fresh start; turn completion cancels unfinished work.",
+      "details": "Persist the chat reply before judging. Release chat coordinator ownership. Check generation and latest session turn before preparation, before each model call and before delivery. Final precedes optional suggestion and done.",
       "prompts": [],
       "rules": [
         {
@@ -5705,38 +5716,12 @@
           "kind": "heuristic",
           "ref": {
             "file": "harness/suggest/service.py",
-            "func": "SuggestService.on_topic",
+            "func": "SuggestService.after_reply",
             "lines": "auto"
           },
           "explains": "Map verdict to id/key/title/reason/capabilities/capability_names/agent_prompt/source=topic/topic; persist shown and emit suggestion.",
           "limits": [
             "Failures are logged and isolated from chat."
-          ]
-        },
-        {
-          "title": "Withdraw on successful use",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService.on_turn_finished",
-            "lines": "auto"
-          },
-          "explains": "Map tools_used to catalog capabilities; withdraw live chip if any suggested capability was used.",
-          "limits": [
-            "Planned capabilities have no registered tools."
-          ]
-        },
-        {
-          "title": "Cancel unfinished sidecar",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/server.py",
-            "func": "_settle_suggestion",
-            "lines": "auto"
-          },
-          "explains": "Cancel and settle unfinished suggestion tasks at turn completion.",
-          "limits": [
-            "Already running blocking work may continue; before_call protects queued model work."
           ]
         },
         {
@@ -5747,7 +5732,7 @@
             "func": "SuggestService.clear",
             "lines": "auto"
           },
-          "explains": "Increment generation, clear shown suggestions, clear feedback/keys/log/meta and topic counters.",
+          "explains": "Increment generation and clear feedback, keys, log, meta and topic counters. Old judge results cannot be delivered.",
           "limits": [
             "Retrieval cache and settings survive Fresh start."
           ]
@@ -5776,6 +5761,19 @@
           "explains": "Fresh start calls suggestion clear with data cleanup.",
           "limits": [
             "Active chat/approval blocks clearing."
+          ]
+        },
+        {
+          "title": "Post-reply lifecycle",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "chat",
+            "lines": "auto"
+          },
+          "explains": "Persist the chat reply before judging. Release chat coordinator ownership. Check generation and latest session turn before preparation, before each model call and before delivery. Final precedes optional suggestion and done.",
+          "limits": [
+            "An already running model HTTP request can finish; stale results are discarded."
           ]
         }
       ],
@@ -5807,15 +5805,7 @@
       "source": [
         {
           "file": "harness/suggest/service.py",
-          "symbol": "SuggestService.on_topic"
-        },
-        {
-          "file": "harness/suggest/service.py",
-          "symbol": "SuggestService.on_turn_finished"
-        },
-        {
-          "file": "harness/server.py",
-          "symbol": "_settle_suggestion"
+          "symbol": "SuggestService.after_reply"
         },
         {
           "file": "harness/suggest/service.py",
@@ -5828,6 +5818,10 @@
         {
           "file": "harness/server.py",
           "symbol": "data_clear"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "chat"
         }
       ],
       "limits": []
@@ -5840,12 +5834,12 @@
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "user chat topic hook",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
       "summary": "Show the offer, Because line, names and Accept/Like/Dislike.",
-      "details": "SSE suggestion shows the chip while chat is working; suggestion_withdraw clears the matching ID. Closing is local dismissal. Settings lists muted combinations and Undo unmute.",
+      "details": "Final displays the reply and enables input immediately. Later suggestion events display only for the latest turn in the same session. A new message clears the chip and invalidates the old stream. Like, dislike and unmute remain available.",
       "prompts": [],
       "rules": [
         {
@@ -5885,6 +5879,19 @@
           "explains": "POST /api/suggestions/{id}/feedback validates and records like/dislike.",
           "limits": [
             "Invalid feedback returns HTTP 400."
+          ]
+        },
+        {
+          "title": "Final and late suggestion stream handling",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/ui/app.js",
+            "start": "async function sendChat(",
+            "end": "function renderConfirmation("
+          },
+          "explains": "Final displays the reply and enables input immediately. Later suggestion events display only for the latest turn in the same session. A new message clears the chip and invalidates the old stream. Like, dislike and unmute remain available.",
+          "limits": [
+            "Network interruption after final must preserve the reply."
           ]
         }
       ],
@@ -5937,7 +5944,7 @@
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
-      "runs": "explicit Accept",
+      "runs": "after saved chat reply",
       "flows": [
         "suggest"
       ],
@@ -8232,26 +8239,26 @@
       "carries": "write pending_confirmations"
     },
     {
-      "id": "tm--suggest_topics",
-      "from": "tm",
+      "id": "assistant--suggest_topics",
+      "from": "assistant",
       "to": "suggest_topics",
-      "label": "topic result + query",
+      "label": "reply + topic result + previous topic",
       "flows": [
         "suggest"
       ],
-      "when": "every enabled user chat turn",
-      "carries": "topic result + query"
+      "when": "after final and session save",
+      "carries": "reply + topic result + previous topic"
     },
     {
       "id": "suggest_topics--suggest_retrieval",
       "from": "suggest_topics",
       "to": "suggest_retrieval",
-      "label": "resolved topic + return count",
+      "label": "topic + follow-up count",
       "flows": [
         "suggest"
       ],
-      "when": "return count reaches setting; reset to 0",
-      "carries": "resolved topic + return count"
+      "when": "follow-up count reaches setting; reset to 0",
+      "carries": "topic + follow-up count"
     },
     {
       "id": "suggest_catalog--suggest_retrieval",
@@ -8305,7 +8312,7 @@
       "flows": [
         "suggest"
       ],
-      "when": "allowed verdict during turn",
+      "when": "after final; latest session turn only",
       "carries": "suggestion SSE"
     },
     {
@@ -8342,14 +8349,14 @@
       "carries": "reviewed skill message + Task"
     },
     {
-      "id": "executor--suggest_service",
+      "id": "executor--suggest_retrieval",
       "from": "executor",
-      "to": "suggest_service",
+      "to": "suggest_retrieval",
       "label": "tools_used",
       "flows": [
         "suggest"
       ],
-      "when": "turn finish",
+      "when": "after reply; include all capabilities declaring tools_used",
       "carries": "tools_used"
     },
     {
@@ -8784,14 +8791,14 @@
       }
     },
     {
-      "key": "suggest_topic_returns",
+      "key": "suggest_topic_followups",
       "default": 2,
       "meaning": "Returning-topic count needed to trigger judge, then reset; strict integer >=1.",
       "ref": {
         "file": "harness/server.py",
         "name": "DEFAULT",
         "as": "constants",
-        "json_path": "suggest_topic_returns"
+        "json_path": "suggest_topic_followups"
       }
     },
     {
@@ -9193,18 +9200,23 @@
       "steps": [
         {
           "node": "tm",
-          "title": "Recognize a return to a topic",
-          "what": "The suggestion service receives the topic result from the chat’s topic model."
+          "title": "Recognize the topic",
+          "what": "The normal pipeline captures the current topic before saving and returns the TopicMonitor result."
+        },
+        {
+          "node": "assistant",
+          "title": "Reply first and enable input",
+          "what": "Complete the harness reply, emit final, save the session and release the chat coordinator before suggestion work."
         },
         {
           "node": "suggest_topics",
-          "title": "Count returns, not consecutive messages",
-          "what": "New topics start at zero. A returning topic is matched to a stored name by embedding similarity and its count increases."
+          "title": "Count every follow-up",
+          "what": "New topic count is 0. Each later message on it increments, including consecutive same-topic messages. Returning names resolve by embedding similarity."
         },
         {
           "node": "suggest_service",
           "title": "Check whether a suggestion is due",
-          "what": "When returns reach suggest_topic_returns, the count resets before retrieval and judging. Disabled suggestions and failures leave chat unaffected."
+          "what": "When follow-ups reach suggest_topic_followups (default 2), reset to 0. Three consecutive topic messages therefore trigger the first judge."
         },
         {
           "node": "suggest_catalog",
@@ -9214,12 +9226,12 @@
         {
           "node": "suggest_retrieval",
           "title": "Retrieve a few relevant skills",
-          "what": "Embedding search selects the top-k cards and adds every always_include card."
+          "what": "Union top-k, always_include and all catalog capabilities declaring any tool used this turn."
         },
         {
           "node": "suggest_judge",
           "title": "Ask one model whether to offer help",
-          "what": "One model call sees the query, topic, profile, recent messages, time, retrieved cards and declined combinations."
+          "what": "Judge sees query, capped assistant reply, tools used, topic, earlier messages, profile, cards, time and declined combinations. Build on the reply and tools."
         },
         {
           "node": "suggest_state",
@@ -9241,7 +9253,7 @@
         {
           "node": "suggest_chip",
           "title": "Show an optional offer",
-          "what": "An SSE event displays the chip during chat. Like adjusts cooldown; dislike mutes the combination, with undo in Settings. The chip can be withdrawn if chat used that capability’s tool."
+          "what": "After final, a suggestion event shows the chip, then done closes the stream. New messages drop pending old suggestions and prevent queued judge calls from starting. Like and dislike adjust feedback."
         },
         {
           "node": "suggest_accept",

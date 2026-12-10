@@ -16,7 +16,7 @@ class Judge:
         try:
             cards = inputs["capabilities"]
             fields = {key: json.dumps(inputs.get(key, ""), ensure_ascii=False)
-                      for key in ("topic", "returns", "recent", "user_query", "user_profile", "now", "declined")}
+                      for key in ("topic", "followups", "recent", "user_query", "assistant_response", "tools_used", "user_profile", "now", "declined")}
             fields["capability_cards"] = "\n".join(capability_card(c) for c in cards)
             options = {"before_call": inputs["before_call"]} if "before_call" in inputs else {}
             result = self.llm.chat_json([{"role": "user", "content": CAPABILITY_SUGGESTER.format(**fields)}], **options)

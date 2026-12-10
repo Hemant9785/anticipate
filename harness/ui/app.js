@@ -9,7 +9,7 @@ const APPS = { messages: 'Messages', calendar: 'Calendar', notes: 'Notes', alarm
 const state = {
   tab: 'messages', items: {}, sig: {}, settings: null, settingsLoading: null,
   session: localStorage.proactSession || (localStorage.proactSession = crypto.randomUUID()),
-  busy: false, renderSeq: 0, phoneOffset: 0,
+  busy: false, chatTurn: 0, renderSeq: 0, phoneOffset: 0,
   thread: null, mode: 'contact', drafts: {}, sys: {}, pendingMsgs: {}, read: JSON.parse(localStorage.proactRead || '{}'),
   mem: null, lastClock: 0,
   suggestion: null, suggestionPreview: null, suggestionTimer: null, suggestionPending: false, mutedSeq: 0,
@@ -781,7 +781,7 @@ async function renderSettings(p, seq) {
   const fill = st => {
     if (stale(seq) || !$('#settings-top')) return;
     const ok = st.status.reachable && st.status.model_available;
-    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic returns before suggesting<input name="suggest_topic_returns" type="number" min="1" step="1" required value="${esc(st.suggest_topic_returns ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
+    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic follow-ups before suggesting<input name="suggest_topic_followups" type="number" min="1" step="1" required value="${esc(st.suggest_topic_followups ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
   };
   if (s) fill(s); loadSettings().then(fill).catch(e => { $('#settings-top') && ($('#settings-top').innerHTML = `<div class="warning">${esc(e.message)}</div>`); });
 }
@@ -796,8 +796,8 @@ actions['fetch-models'] = b => busy(b, async () => {
 $('#panel').addEventListener('submit', async e => {
   if (e.target.id !== 'settings-form') return; e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target)); d.temperature = Number(d.temperature); d.num_ctx = Number(d.num_ctx); d.auto_approve_write_self = e.target.elements.auto_approve_write_self.checked;
-  d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_returns = Number(d.suggest_topic_returns); d.suggest_top_k = Number(d.suggest_top_k);
-  if (!Number.isInteger(d.suggest_topic_returns) || d.suggest_topic_returns < 1 || !Number.isInteger(d.suggest_top_k) || d.suggest_top_k < 1 || d.suggest_top_k > 10) return toast('Use whole numbers: topic returns at least 1, capabilities from 1 to 10', 'error');
+  d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_followups = Number(d.suggest_topic_followups); d.suggest_top_k = Number(d.suggest_top_k);
+  if (!Number.isInteger(d.suggest_topic_followups) || d.suggest_topic_followups < 1 || !Number.isInteger(d.suggest_top_k) || d.suggest_top_k < 1 || d.suggest_top_k > 10) return toast('Use whole numbers: topic follow-ups at least 1, capabilities from 1 to 10', 'error');
   await busy(e.target.querySelector('.primary'), async () => { const out = await put('/api/settings', d); state.settings = { ...state.settings, ...out }; toast('Settings saved', 'success'); status(out.status); });
 });
 $('#retry-ollama').onclick = e => busy(e.currentTarget, async () => { const s = await loadSettings(true); toast(s.status.warning || 'Ollama connected', s.status.reachable ? 'success' : 'error'); });
@@ -836,7 +836,13 @@ const working = stage => `<div class="working"><span class="dots"><i></i><i></i>
 async function sendChat(text) {
   if (state.busy) return; state.busy = true;
   clearSuggestion();
-  const suggestionSession = state.session;
+  const suggestionSession = state.session, chatTurn = ++state.chatTurn;
+  let replied = false;
+  const releaseChat = () => {
+    if (chatTurn !== state.chatTurn) return;
+    state.busy = false; setSuggestionPending(state.suggestionPending);
+    $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin');
+  };
   addMessage('user', text); $('#chat-input').value = ''; $('#chat-send').disabled = true; $('#chat-send').classList.add('spin');
   const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [];
   const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace); };
@@ -850,19 +856,18 @@ async function sendChat(text) {
       for (const packet of packets) {
         const line = packet.split('\n').find(x => x.startsWith('data: ')); if (!line) continue;
         const e = JSON.parse(line.slice(6));
-        if (state.session === suggestionSession) {
+        if (state.session === suggestionSession && chatTurn === state.chatTurn) {
           if (e.type === 'suggestion') showSuggestion(e.suggestion);
-          if (e.type === 'suggestion_withdraw' && typeof e.id === 'string') clearSuggestion(e.id);
         }
         if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace); }
         if (e.type === 'confirmation') renderConfirmation(assistant, e);
-        if (e.type === 'final') { trace = e.trace; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
-        if (e.type === 'error') assistant.innerHTML = `<span style="color:var(--bad)">Error: ${esc(e.error)}</span>`;
+        if (e.type === 'final') { replied = true; releaseChat(); trace = e.trace || []; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
+        if (e.type === 'error' && !replied) assistant.innerHTML = `<span style="color:var(--bad)">Error: ${esc(e.error)}</span>`;
         scrollChat();
       }
     }
-  } catch (e) { assistant.innerHTML = `<span style="color:var(--bad)">Could not reach the assistant: ${esc(e.message)}</span>`; }
-  finally { state.busy = false; setSuggestionPending(state.suggestionPending); $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin'); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
+  } catch (e) { if (!replied) assistant.innerHTML = `<span style="color:var(--bad)">Could not reach the assistant: ${esc(e.message)}</span>`; }
+  finally { releaseChat(); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
 }
 function renderConfirmation(node, e) {
   node.innerHTML = `Action needs approval<div class="confirm-card"><strong>${esc(e.card.tool)} · ${esc(e.card.kind)}</strong>${kvList(e.card.args) || ''}${jsonView(e.card.args, 'arguments JSON')}<div class="confirm-actions"><button class="primary" data-confirm="approve">Approve</button><button class="secondary" data-confirm="edit">Edit</button><button class="secondary" data-confirm="reject">Reject</button></div></div>`;

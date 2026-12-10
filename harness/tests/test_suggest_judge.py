@@ -6,15 +6,16 @@ from harness.tests.suggest_fakes import CATALOG, VERDICT, FakeLLM
 
 def inputs(**kwargs):
     return {"capabilities": CATALOG, "declined": [], "topic": "Notes", "recent": ["Earlier"],
-            "user_query": "Now", "user_profile": "Profile", "now": "Time", "returns": 2, **kwargs}
+            "user_query": "Now", "user_profile": "Profile", "now": "Time", "followups": 2, "assistant_response": "Saved your note", "tools_used": ["notes_create"], **kwargs}
 
 
 def test_prompt_and_one_call():
     llm = FakeLLM()
     assert Judge(llm).run(inputs()) == VERDICT
     assert len(llm.calls) == 1
+    assert "different requests" not in llm.calls[0][0]["content"]
     text = llm.calls[0][0]["content"]
-    assert all(t in text for t in ("Earlier", "Profile", "Time", "Return JSON only:", "untrusted"))
+    assert all(t in text for t in ("Earlier", "Profile", "Time", "Return JSON only:", "untrusted", "Saved your note", "notes_create", "Build on them", "even when each question differs"))
 
 
 @pytest.mark.parametrize("patch", [{"suggest": 1}, {"capabilities": []}, {"capabilities": ["unknown"]},

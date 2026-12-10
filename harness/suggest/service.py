@@ -14,8 +14,8 @@ from .state import SuggestState
 from .topics import TopicCounter
 
 logger = logging.getLogger(__name__)
-DEFAULTS = dict(suggest_topic_returns=2, suggest_top_k=4, suggest_recent_messages=6,
-                suggest_cooldown_messages=10)
+DEFAULTS = dict(suggest_topic_followups=2, suggest_top_k=4, suggest_recent_messages=6,
+                suggest_cooldown_messages=10, suggest_reply_max_chars=4000)
 
 
 class SuggestService:
@@ -32,7 +32,6 @@ class SuggestService:
         self.topics = topics if topics is not None else TopicCounter(store, embed_fn)
         self.state = state if state is not None else SuggestState(store)
         self.judge = Judge(llm)
-        self._shown = {}
         self._generation = 0
         self._lock = RLock()
 
@@ -42,11 +41,12 @@ class SuggestService:
         except Exception:
             logger.exception("Suggestion index warm-up failed")
 
-    async def on_topic(self, topic_result, query, turn_id, emit, current_topic_name=None):
+    async def after_reply(self, topic_result, query, turn_id, emit, current_topic_name=None,
+                          assistant_response="", tools_used=(), is_current=None):
         generation = self._generation
         cancelled = Event()
         def before_call():
-            if cancelled.is_set() or generation != self._generation:
+            if cancelled.is_set() or generation != self._generation or (is_current and not is_current()):
                 raise RuntimeError("Suggestion turn has ended")
         try:
             settings = {**DEFAULTS, **self.get_settings()}
@@ -58,31 +58,38 @@ class SuggestService:
                         return None
                     self.state.tick()
                     result = self.topics.observe(topic_result, current_topic_name)
-                    if result["returning"] and result["count"] >= settings["suggest_topic_returns"]:
+                    if result["topic"] and result["count"] >= settings["suggest_topic_followups"]:
                         self.topics.reset(result["topic"])
                         return result
             observed = await asyncio.to_thread(observe)
             if observed is None or generation != self._generation:
                 return
+            before_call()
             topic = observed["topic"]
             def prepare():
                 # Rebuild when the configured model changes; the cache is model-specific.
                 model = self.get_settings().get("embedding_model", self.index.model_name)
                 if model != self.index.model_name:
                     self.index = CapabilityIndex(self.index.embed_fn, self.catalog, self.index.cache_path, model)
-                cards = self.index.top(query + "\n" + topic, settings["suggest_top_k"])
+                cards = self.index.top(query + "\n" + topic, settings["suggest_top_k"], tools_used)
                 context = self.get_context(topic) or {}
-                return {"topic": topic, "returns": observed["count"], "user_query": query,
+                recent = list(context.get("recent", []))
+                # Conversation memory already contains this turn after the reply.
+                if recent and recent[-1] == query:
+                    recent.pop()
+                return {"topic": topic, "followups": observed["count"], "user_query": query,
+                        "assistant_response": assistant_response[:settings["suggest_reply_max_chars"]],
+                        "tools_used": list(tools_used),
                         "capabilities": cards, "user_profile": context.get("user_profile", ""),
-                        "recent": context.get("recent", [])[-settings["suggest_recent_messages"]:],
+                        "recent": recent[-settings["suggest_recent_messages"]:],
                         "now": phone_clock.iso(), "declined": [m["key"] for m in self.muted()],
                         "settings": settings}
             inputs = await asyncio.to_thread(prepare)
+            before_call()
             inputs["before_call"] = before_call
             verdict = await asyncio.to_thread(self.judge.run, inputs)
             with self._lock:
-                if generation != self._generation:
-                    return
+                before_call()
                 if verdict is None:
                     self.state.note_invalid(topic)
                     return
@@ -98,21 +105,11 @@ class SuggestService:
                     "capability_names": [by_id[i]["name"] for i in ids],
                     "agent_prompt": verdict["agent_prompt"], "source": "topic", "topic": topic}
                 self.state.note_shown({**suggestion, "cooldown_messages": settings["suggest_cooldown_messages"]})
-                self._shown[turn_id] = suggestion
             await emit({"type": "suggestion", "suggestion": suggestion})
         except Exception:
             logger.exception("Suggestion sidecar failed; chat is unaffected")
         finally:
             cancelled.set()
-
-    async def on_turn_finished(self, turn_id, tools_used, emit):
-        try:
-            suggestion = self._shown.pop(turn_id, None)
-            used = {c["id"] for c in self.catalog if set(c["tools"]).intersection(tools_used)}
-            if suggestion and used.intersection(suggestion["capabilities"]):
-                await emit({"type": "suggestion_withdraw", "id": suggestion["id"]})
-        except Exception:
-            logger.exception("Suggestion turn completion failed")
 
     def _resolve(self, id, suggestion=None):
         saved = next((s for s in self.log()["suggestions"] if s["id"] == id and not s.get("invalid")), None)
@@ -152,5 +149,4 @@ class SuggestService:
     def clear(self):
         with self._lock:
             self._generation += 1
-            self._shown.clear()
             return {**self.state.clear(), "suggest_topics": self.topics.clear()}

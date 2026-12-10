@@ -29,3 +29,11 @@ def test_corrupt_cache_rebuilt(tmp_path):
     cache = tmp_path / "index.json"
     cache.write_text("broken", encoding="utf-8")
     assert CapabilityIndex(Embeddings(), CATALOG, cache, "fake").top("anything", 2) == CATALOG
+
+
+def test_used_tools_union_outside_top_k_without_duplicates(tmp_path):
+    catalog = [*CATALOG, {**CATALOG[0], "id": "c", "tools": ["web_search"]},
+               {**CATALOG[0], "id": "d", "tools": ["web_search"]}]
+    index = CapabilityIndex(Embeddings(), catalog, None, "fake")
+    assert [c["id"] for c in index.top("anything", 1)] == ["a", "b"]
+    assert [c["id"] for c in index.top("anything", 1, ["web_search", "notes_get"])] == ["a", "b", "c", "d"]

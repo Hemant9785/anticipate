@@ -1,4 +1,4 @@
-"""Persist topic return counts independently of conversation memory."""
+"""Persist topic follow-up counts independently of conversation memory."""
 import json
 from threading import RLock
 
@@ -17,8 +17,8 @@ class TopicCounter:
         with self._lock:
             returning = topic_result.get("is_returning_topic") is True
             same = topic_result.get("is_same_topic") is True
-            name = (topic_result.get("returning_topic_name") if returning else
-                    current_topic_name if same else topic_result.get("new_topic"))
+            name = (current_topic_name if same else
+                    topic_result.get("returning_topic_name") if returning else topic_result.get("new_topic"))
             if not isinstance(name, str) or not name.strip():
                 return {"topic": None, "count": 0, "returning": False}
             name = name.strip()
@@ -31,7 +31,7 @@ class TopicCounter:
             else:
                 count = next((row[1] for row in stored if row[0] == name), 0)
             returning = returning and not same
-            count += int(returning)
+            count += 1
             now = phone_clock.iso()
             if not any(row[0] == name for row in stored):
                 vector = self.embed_fn([name], "document")[0]

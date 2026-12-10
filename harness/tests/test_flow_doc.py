@@ -144,7 +144,7 @@ def test_suggestion_accept_and_catalog_contract(documents):
 
     story = next(s for s in documents[1]["scenarios"] if s["id"] == "topic_suggestion")
     by_title = {s["title"]: s for s in story["steps"]}
-    chip = by_title["Chip arrives while chat is working"]["io"]["output"]["suggestion"]
+    chip = by_title["Chip arrives after the reply"]["io"]["output"]["suggestion"]
     assert chip["title"] == "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?"
     assert chip["reason"] == "Tesla stock price monitoring"
     assert chip["capabilities"] == ["scheduled_tasks"] and chip["source"] == "topic"
@@ -184,11 +184,12 @@ def test_scenario_topic_counts_match_counter(tmp_path, documents):
         inp, expected = step["io"]["input"], step["io"]["output"]
         actual = counter.observe(inp["topic_result"], inp.get("current_topic_name"))
         assert actual == {k: expected[k] for k in ("topic", "count", "returning")}
-        due = actual["returning"] and actual["count"] >= DEFAULTS["suggest_topic_returns"]
+        due = actual["count"] >= DEFAULTS["suggest_topic_followups"]
         assert due == expected["judge_called"]
         if due:
             counter.reset(actual["topic"])
-            assert counter.observe({"is_same_topic": True}, actual["topic"])["count"] == expected["stored_count_after_trigger"]
+            with counter.store._conn() as db:
+                assert db.execute("SELECT count FROM suggest_topics WHERE topic=?", (actual["topic"],)).fetchone()[0] == expected["stored_count_after_trigger"]
 
 
 def test_missing_ref_and_disappeared_placeholder_fail_loudly(documents):

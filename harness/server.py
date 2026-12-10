@@ -27,10 +27,14 @@ from harness.suggest.service import SuggestService
 BASE=Path(__file__).resolve().parent
 DATA=BASE/"data"; DATA.mkdir(exist_ok=True)
 SETTINGS_PATH=DATA/"settings.json"
-DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True,"suggest_topic_returns":2,"suggest_top_k":4,"suggest_recent_messages":6,"suggest_cooldown_messages":10,"suggest_pattern_max_chars":1000,"suggest_user_msg_max_chars":240,"suggest_agent_prompt_max_chars":4000}
+DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True,"suggest_topic_followups":2,"suggest_top_k":4,"suggest_reply_max_chars":4000,"suggest_recent_messages":6,"suggest_cooldown_messages":10,"suggest_pattern_max_chars":1000,"suggest_user_msg_max_chars":240,"suggest_agent_prompt_max_chars":4000}
 
 def load_settings():
-    try:return {**DEFAULT,**json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))}
+    try:
+        saved=json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if "suggest_topic_returns" in saved:
+            saved.setdefault("suggest_topic_followups",saved.pop("suggest_topic_returns"))
+        return {**DEFAULT,**saved}
     except Exception:
         SETTINGS_PATH.write_text(json.dumps(DEFAULT,indent=2),encoding="utf-8")
         return DEFAULT.copy()
@@ -51,6 +55,7 @@ from harness.agent import hooks
 hooks.configure(store,llm,lambda n:notifications.append(n),idle,pipeline.memory)
 last_activity=phone_clock.now()
 suggest=None
+suggestion_turns={}
 logger=logging.getLogger(__name__)
 
 def _suggest_context(topic):
@@ -119,7 +124,7 @@ def ollama_status():
 @app.put("/api/settings")
 def put_settings(data:dict):
     if "suggest_enabled" in data and type(data["suggest_enabled"]) is not bool:raise HTTPException(400,"suggest_enabled must be a boolean")
-    for key in ("suggest_topic_returns","suggest_top_k","suggest_recent_messages","suggest_cooldown_messages","suggest_pattern_max_chars","suggest_user_msg_max_chars","suggest_agent_prompt_max_chars"):
+    for key in ("suggest_topic_followups","suggest_top_k","suggest_reply_max_chars","suggest_recent_messages","suggest_cooldown_messages","suggest_pattern_max_chars","suggest_user_msg_max_chars","suggest_agent_prompt_max_chars"):
         minimum=0 if key=="suggest_cooldown_messages" else 1
         if key in data and (type(data[key]) is not int or data[key]<minimum or (key=="suggest_top_k" and data[key]>10)):
             raise HTTPException(400,key+" must be an integer in range")
@@ -259,36 +264,30 @@ def suggestion_unmute(key:str):
 @app.get("/api/suggestions/log")
 def suggestions_log():return {"ok":True,**get_suggest_service().log()}
 
-async def _run_chat_pipeline(query,session_id,emit,request_confirmation,on_topic=None):
+async def _run_chat_pipeline(query,session_id,emit,request_confirmation):
     # Pipeline stages use synchronous LLM clients. Keep them off the server loop
-    # so suggestions, SSE and confirmation requests progress during generation.
+    # so SSE and confirmation requests progress during generation.
     loop=asyncio.get_running_loop()
     async def publish(event):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(emit(event),loop))
     async def confirm(card):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(request_confirmation(card),loop))
-    async def topic_hook(topic_result,query):
-        if on_topic:
-            return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(on_topic(topic_result,query),loop))
-    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm,on_topic=topic_hook)))
-
-async def _settle_suggestion(task):
-    if task is None:return
-    if not task.done():task.cancel()
-    try:await task
-    except asyncio.CancelledError:pass
-    except Exception:logger.exception("Suggestion task failed; chat is unaffected")
+    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm)))
 
 @app.post("/api/chat")
 async def chat(data:dict):
     query=str(data.get("message","")).strip();session_id=str(data.get("session_id") or "default")
     if not query:raise HTTPException(400,"message required")
+    turn_id=uuid.uuid4().hex
+    suggestion_turns[session_id]=turn_id
+    def is_current():return suggestion_turns.get(session_id)==turn_id
     track_activity()
     model_status=ollama_status()
     if not model_status.get("reachable"):raise HTTPException(503,"Ollama not reachable. Start Ollama or check the endpoint in Settings, then retry.")
     if not model_status.get("model_available"):raise HTTPException(503,model_status.get("warning","Selected Ollama model is unavailable."))
     queue=asyncio.Queue()
-    async def emit(e):await queue.put(e)
+    async def emit(e):
+        if e.get("type")!="suggestion" or is_current():await queue.put(e)
     async def request_confirmation(card):
         confirm_id=uuid.uuid4().hex
         future=asyncio.get_running_loop().create_future();pending[confirm_id]=future
@@ -298,40 +297,35 @@ async def chat(data:dict):
         finally:pending.pop(confirm_id,None)
     async def work():
         await llm_coordinator.chat_begin()
-        suggestion_task=None;service=None;turn_id=uuid.uuid4().hex
+        service=None;chat_released=False
         try:
-            try:
-                service=get_suggest_service()
-            except Exception:logger.exception("Could not start suggestion sidecar")
-            async def on_topic(topic_result,query):
-                nonlocal suggestion_task
-                if service is not None:
-                    suggestion_task=asyncio.create_task(service.on_topic(topic_result,query,turn_id,emit,
-                        getattr(pipeline.memory,"current_topic",None)))
-            result=await _run_chat_pipeline(query,session_id,emit,request_confirmation,on_topic)
-            await _settle_suggestion(suggestion_task)
-            if service is not None:
-                try:await service.on_turn_finished(turn_id,result.get("tools_used",[]),emit)
-                except Exception:logger.exception("Suggestion completion failed; chat is unaffected")
+            result=await _run_chat_pipeline(query,session_id,emit,request_confirmation)
             with store._conn() as c:
                 row=c.execute("SELECT data FROM sessions WHERE id=?",(session_id,)).fetchone();items=json.loads(row[0]) if row else []
                 items.extend([{"role":"user","content":query,"timestamp":phone_clock.iso()},{"role":"assistant","content":result["answer"],"timestamp":phone_clock.iso(),"trace":result["trace"]}])
                 c.execute("INSERT OR REPLACE INTO sessions(id,data) VALUES(?,?)",(session_id,json.dumps(items[-200:],ensure_ascii=False)))
+            # Save the reply and release chat ownership before any suggestion work.
+            llm_coordinator.chat_end();chat_released=True
+            try:
+                service=get_suggest_service()
+                await service.after_reply(result.get("topic_result") or {},query,turn_id,emit,
+                    result.get("previous_topic"),result.get("answer", ""),result.get("tools_used", []),is_current)
+            except Exception:logger.exception("Suggestion failed; saved reply is unaffected")
         except Exception as e:await queue.put({"type":"error","error":str(e)})
         finally:
-            await _settle_suggestion(suggestion_task)
-            try:
-                if service is not None:service._shown.pop(turn_id,None)
-            except Exception:logger.exception("Could not forget suggestion turn")
-            llm_coordinator.chat_end()
+            if not chat_released:llm_coordinator.chat_end()
             await queue.put({"type":"done"})
     async def stream():
         task=asyncio.create_task(work())
-        while True:
-            event=await queue.get()
-            if event["type"]=="done":yield "data: {\"type\":\"done\"}\n\n";break
-            yield "data: "+json.dumps(event,ensure_ascii=False)+"\n\n"
-        await task
+        try:
+            while True:
+                event=await queue.get()
+                if event["type"]=="done":yield "data: {\"type\":\"done\"}\n\n";break
+                if event["type"]=="suggestion" and not is_current():continue
+                yield "data: "+json.dumps(event,ensure_ascii=False)+"\n\n"
+            await task
+        finally:
+            if is_current():suggestion_turns.pop(session_id,None)
     return StreamingResponse(stream(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 @app.post("/api/confirm/{confirm_id}")

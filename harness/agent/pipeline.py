@@ -104,7 +104,7 @@ class AgentPipeline:
             return original+result+hits[:4]
         except Exception: return original
 
-    async def run(self, query, session_id="default", emit=None, request_confirmation=None, on_topic=None):
+    async def run(self, query, session_id="default", emit=None, request_confirmation=None):
         trace=[]; tools_used=[]; emit=emit or (lambda event:None)
         try:
             from harness.agent.hooks import on_turn_start
@@ -131,9 +131,6 @@ class AgentPipeline:
         except Exception: pass
         topic=trace_stage(trace,"TopicMonitor",{"query":query,"now":now},lambda:TopicMonitor(self.llm).run(query,current_topic,history,existing_topics,now),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
-        if on_topic:
-            try: await on_topic(topic,query)
-            except Exception: pass  # Suggestion failures never fail a chat turn.
         gate=trace_stage(trace,"Gate",{"query":query,"memories":memories,"now":now},lambda:Gate(self.llm).run(query,memories,now,history),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
         if gate["answerable"]:
@@ -149,7 +146,7 @@ class AgentPipeline:
             from harness.agent.hooks import on_turn_end
             on_turn_end(query=query,answer=answer,trace=trace,topic=topic.get("new_topic") or topic.get("returning_topic_name",""))
             await publish({"type":"final","answer":answer,"trace":trace})
-            return {"answer":answer,"trace":trace,"tools_used":tools_used}
+            return {"answer":answer,"trace":trace,"tools_used":tools_used,"topic_result":topic,"previous_topic":current_topic}
         plan=trace_stage(trace,"ToolPlanner",{"query":query,"memories":memories,"now":now,"hints":gate.get("search_queries",[]),"reason":gate.get("reason","")},lambda:ToolPlanner(self.llm).run(query,memories,now,gate.get("search_queries",[]),gate.get("reason","")),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
         auto=bool(settings.get("auto_approve_write_self",False)); action_gate=ActionGate(auto)
@@ -211,7 +208,7 @@ class AgentPipeline:
         from harness.agent.hooks import on_turn_end
         on_turn_end(query=query,answer=answer,trace=trace,topic=topic.get("new_topic") or topic.get("returning_topic_name",""))
         await publish({"type":"final","answer":answer,"trace":trace})
-        return {"answer":answer,"trace":trace,"tools_used":tools_used}
+        return {"answer":answer,"trace":trace,"tools_used":tools_used,"topic_result":topic,"previous_topic":current_topic}
 
     def _write_memory(self,query,answer,observed,results,topic):
         if not self.memory: return {"saved":False,"reason":"Memory stores unavailable"}

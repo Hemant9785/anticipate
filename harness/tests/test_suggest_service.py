@@ -1,6 +1,7 @@
 """Offline sidecar, lifecycle and HTTP contracts."""
 import asyncio
 import importlib
+import json
 import threading
 from types import SimpleNamespace
 
@@ -33,8 +34,8 @@ def emitter(events):
 
 async def ask(service, query="Current", turn="t", result=None):
     events = []
-    await service.on_topic(result or {"is_returning_topic": True, "returning_topic_name": "Topic"},
-                           query, turn, emitter(events))
+    await service.after_reply(result or {"is_returning_topic": True, "returning_topic_name": "Topic"},
+                           query, turn, emitter(events), "Topic", "Reply", ["notes_get"])
     return events
 
 
@@ -57,11 +58,11 @@ def test_topic_threshold_resets_and_context_only_when_due(tmp_path):
         assert await ask(service) == []
         assert await ask(service) == []  # cooldown gates the verdict
         assert len(service.llm.calls) == 2
-        assert service.topics.observe({"is_same_topic": True}, "Topic")["count"] == 0
+        assert service.topics.observe({"is_same_topic": True}, "Topic")["count"] == 2
     asyncio.run(scenario())
 
 
-def test_feedback_accept_mute_clear_and_withdraw(tmp_path):
+def test_feedback_accept_mute_clear(tmp_path):
     service, _ = make_service(tmp_path, settings={"suggest_cooldown_messages": 0})
     async def scenario():
         suggestion = await ready(service)
@@ -72,12 +73,8 @@ def test_feedback_accept_mute_clear_and_withdraw(tmp_path):
         assert service.muted()[0]["key"] == "a+b"
         assert await ask(service) == [] and await ask(service) == []
         assert service.unmute("a+b")
-        events = []
-        await service.on_turn_finished("t", ["notes_get"], emitter(events))
-        assert events == [{"type": "suggestion_withdraw", "id": suggestion["id"]}]
         service.clear()
         assert service.muted() == [] and service.log() == {"suggestions": [], "clusters": [], "feedback": []}
-        assert service._shown == {}
         with service.state.store._conn() as db:
             assert all(db.execute("SELECT COUNT(*) FROM " + t).fetchone()[0] == 0 for t in (*TABLES, "suggest_topics"))
     asyncio.run(scenario())
@@ -122,6 +119,8 @@ def server(tmp_path, monkeypatch):
     import harness.apps.store as store_module
     import harness.agent.idle as idle_module
     store = PhoneStore(tmp_path / "routes.db")
+    with store._conn() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
     monkeypatch.setattr(store_module, "PhoneStore", lambda *_: store)
     monkeypatch.setattr(AgentPipeline, "_make_memory", lambda _: None)
     for name in ("_store", "_llm", "_notify", "_idle", "_memory"):
@@ -153,11 +152,19 @@ def test_accept_feedback_and_settings_routes(server):
         assert client.get("/api/suggestions/muted").json()["items"][0]["key"] == "a+b"
         assert client.delete("/api/suggestions/muted/a%2Bb").json() == {"ok": True}
         assert client.get("/api/suggestions/log").json()["feedback"]
-        for key, values in {"suggest_topic_returns": [0, True, "2", 1.2], "suggest_top_k": [0, 11, True, "4"]}.items():
+        for key, values in {"suggest_topic_followups": [0, True, "2", 1.2], "suggest_reply_max_chars": [0, True, "4", 1.2], "suggest_top_k": [0, 11, True, "4"]}.items():
             for value in values:
                 assert client.put("/api/settings", json={key: value}).status_code == 400
-        assert client.put("/api/settings", json={"suggest_topic_returns": 3, "suggest_top_k": 5}).status_code == 200
+        assert client.put("/api/settings", json={"suggest_topic_followups": 3, "suggest_top_k": 5}).status_code == 200
         assert client.put("/api/settings", json={"suggest_enabled": "false"}).status_code == 400
+
+
+def test_renamed_setting_preserves_saved_value(server):
+    server.SETTINGS_PATH.write_text(json.dumps({"suggest_topic_returns": 3}), encoding="utf-8")
+    settings = server.load_settings()
+    assert settings["suggest_topic_followups"] == 3 and "suggest_topic_returns" not in settings
+    server.SETTINGS_PATH.write_text(json.dumps({"suggest_topic_returns": 3, "suggest_topic_followups": 4}), encoding="utf-8")
+    assert server.load_settings()["suggest_topic_followups"] == 4
 
 
 @pytest.mark.parametrize("scope", ["fresh", "agent_state", "phone_seed", "phone_empty", "reset"])
@@ -168,10 +175,9 @@ def test_clear_routes(server, scope):
         response = client.post("/api/reset") if scope == "reset" else client.post("/api/data/clear", json={"scopes": [scope]})
         assert response.status_code == 200
         assert server.suggest.muted() == [] and server.suggest.log()["suggestions"] == []
-        assert server.suggest._shown == {}
 
 
-def test_settle_cancels_slow_judge_without_waiting(server, tmp_path):
+def test_cancellation_drops_slow_judge_without_waiting(tmp_path):
     entered, release = threading.Event(), threading.Event()
     class Slow(FakeLLM):
         def chat_json(self, messages, **kwargs):
@@ -185,50 +191,30 @@ def test_settle_cancels_slow_judge_without_waiting(server, tmp_path):
         task = asyncio.create_task(ask(service))
         try:
             assert await asyncio.to_thread(entered.wait, 2)
-            await asyncio.wait_for(server._settle_suggestion(task), 0.2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 0.2)
             assert task.cancelled() and service.log()["suggestions"] == []
         finally:
             release.set()
     asyncio.run(scenario())
 
 
-def test_hook_runs_during_reply_and_failure_is_isolated(server, monkeypatch):
-    events = []
-    class Pipeline:
-        memory = None
-        async def run(self, query, session_id, emit, confirm, on_topic=None):
-            await on_topic({"new_topic": "Topic"}, query)
-            await emit({"type": "final", "answer": "unchanged"})
-            return {"answer": "unchanged", "tools_used": [], "trace": []}
-    monkeypatch.setattr(server, "pipeline", Pipeline())
-    async def scenario():
-        async def topic(result, query): events.append((result, query))
-        async def confirm(_): return {"decision": "reject"}
-        result = await server._run_chat_pipeline("Current", "s", emitter(events), confirm, topic)
-        assert result["answer"] == "unchanged"
-    asyncio.run(scenario())
-    assert events[0] == ({"new_topic": "Topic"}, "Current") and events[1]["type"] == "final"
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_real_pipeline_topic_hook_precedes_gate_and_is_isolated(tmp_path, monkeypatch, fails):
-    from harness.agent import stages
+def test_real_pipeline_returns_pre_save_topic(tmp_path, monkeypatch):
     from harness.tests.test_pipeline import FakeLLM as PipelineLLM, FakeMemory
+    from harness.agent import stages
     monkeypatch.setattr(hooks, "on_turn_start", lambda _: [])
     monkeypatch.setattr(hooks, "on_turn_end", lambda **_: None)
-    seen = []
-    def gate(*args):
-        assert seen and seen[0][1] == "Current"
-        return {"answerable": True}
-    monkeypatch.setattr(stages.Gate, "run", gate)
+    monkeypatch.setattr(stages.Gate, "run", lambda *args: {"answerable": True})
     memory = FakeMemory()
+    memory.current_topic = "Before"
     memory.get_user_profile = lambda: SimpleNamespace(to_prompt_text=lambda: "Profile")
     pipe = AgentPipeline(PipelineLLM(), PhoneStore(tmp_path / "hook.db"), lambda: {}, memory=memory)
-    async def hook(topic, query):
-        seen.append((topic, query))
-        if fails: raise RuntimeError("sidecar failed")
-    result = asyncio.run(pipe.run("Current", on_topic=hook))
-    assert result["answer"] and seen[0][0]["is_same_topic"]
+    monkeypatch.setattr(pipe, "_save_conversation", lambda *args: setattr(memory, "current_topic", "After"))
+    result = asyncio.run(pipe.run("Current"))
+    assert result["previous_topic"] == "Before" and memory.current_topic == "After"
+    assert result["topic_result"]["is_same_topic"]
+    assert result["tools_used"] == []
 
 
 def test_queued_judge_checks_cancellation_before_model_call(server, tmp_path):
@@ -251,7 +237,9 @@ def test_queued_judge_checks_cancellation_before_model_call(server, tmp_path):
         task = asyncio.create_task(ask(service))
         try:
             assert await asyncio.to_thread(entered.wait, 2)
-            await server._settle_suggestion(task)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
         finally:
             release.set()
     asyncio.run(scenario())
@@ -265,3 +253,117 @@ def test_context_from_memory_contains_only_user_messages(server, monkeypatch):
         get_conversation=lambda topic: SimpleNamespace(messages=[message("user", "Saved earlier"), message("assistant", "Reply")]))
     monkeypatch.setattr(server, "pipeline", SimpleNamespace(memory=memory))
     assert server._suggest_context("Topic") == {"user_profile": "Profile", "recent": ["Saved earlier", "Current earlier"]}
+
+
+def test_consecutive_trigger_reply_cap_and_earlier_context(tmp_path):
+    service, _ = make_service(tmp_path, settings={"suggest_reply_max_chars": 5})
+    service.get_context = lambda _: {"recent": ["First", "Second", "Third"]}
+    async def scenario():
+        for query, topic in (("First", {"new_topic": "Topic"}),
+                             ("Second", {"is_same_topic": True}),
+                             ("Third", {"is_same_topic": True})):
+            events = []
+            await service.after_reply(topic, query, "turn", emitter(events), "Topic",
+                                      "12345EXCLUDED", ["notes_get"])
+        assert events[0]["type"] == "suggestion"
+        prompt = service.llm.calls[0][0]["content"]
+        assert 'Assistant reply: "12345"' in prompt and "EXCLUDED" not in prompt
+        assert 'Tools used this turn: ["notes_get"]' in prompt
+        assert 'Earlier messages in this topic: ["First", "Second"]' in prompt
+        with service.topics.store._conn() as db:
+            assert db.execute("SELECT count FROM suggest_topics").fetchone()[0] == 0
+    asyncio.run(scenario())
+
+
+def test_already_stale_turn_counts_but_never_prepares_or_judges(tmp_path):
+    service, embed = make_service(tmp_path, settings={"suggest_topic_followups": 1})
+    service.topics.observe({"new_topic": "Topic"})
+    embed.calls.clear()
+    asyncio.run(service.after_reply({"is_same_topic": True}, "Query", "old", emitter([]),
+                                   "Topic", "Reply", [], lambda: False))
+    assert service.llm.calls == [] and embed.calls == []
+    with service.topics.store._conn() as db:
+        assert db.execute("SELECT count FROM suggest_topics").fetchone()[0] == 0
+
+
+def test_post_reply_stream_order_save_and_coordinator_release(server, monkeypatch):
+    monkeypatch.setattr(server, "ollama_status", lambda: {"reachable": True, "model_available": True})
+    async def run(query, session_id, emit, confirm):
+        await emit({"type": "final", "answer": "Reply", "trace": []})
+        return {"answer": "Reply", "trace": [], "topic_result": {"new_topic": "Topic"}}
+    monkeypatch.setattr(server, "_run_chat_pipeline", run)
+    async def after_reply(*args):
+        assert not server.llm_coordinator.chat_active and not server.llm_coordinator.lock.locked()
+        assert server.history("s")["messages"][-1]["content"] == "Reply"
+        await args[3]({"type": "suggestion", "suggestion": {"id": "chip"}})
+    monkeypatch.setattr(server.suggest, "after_reply", after_reply)
+    async def scenario():
+        response = await server.chat({"message": "Query", "session_id": "s"})
+        events = [json.loads(packet.removeprefix("data: ")) async for packet in response.body_iterator]
+        assert [e["type"] for e in events] == ["final", "suggestion", "done"]
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_new_chat_drops_old_judge_without_coordinator_interference(server, monkeypatch, tmp_path, queued):
+    entered, release = threading.Event(), threading.Event()
+    class Slow(FakeLLM):
+        def chat_json(self, messages, before_call=None):
+            if not queued: before_call()
+            entered.set()
+            assert release.wait(5)
+            return super().chat_json(messages, before_call=before_call if queued else None)
+    service, _ = make_service(tmp_path, store=server.store, llm=Slow())
+    service.topics.observe({"new_topic": "Topic"})
+    service.topics.observe({"is_same_topic": True}, "Topic")
+    monkeypatch.setattr(server, "suggest", service)
+    monkeypatch.setattr(server, "ollama_status", lambda: {"reachable": True, "model_available": True})
+    new_active, finish_new = asyncio.Event(), asyncio.Event()
+    async def run(query, session_id, emit, confirm):
+        if query == "New":
+            new_active.set()
+            await finish_new.wait()
+        await emit({"type": "final", "answer": query, "trace": []})
+        return {"answer": query, "trace": [], "topic_result": {"is_same_topic": True}, "previous_topic": "Topic"}
+    monkeypatch.setattr(server, "_run_chat_pipeline", run)
+    async def consume(response):
+        return [json.loads(p.removeprefix("data: ")) async for p in response.body_iterator]
+    async def scenario():
+        old = asyncio.create_task(consume(await server.chat({"message": "Old", "session_id": "s"})))
+        new = None
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            assert server.history("s")["messages"][-1]["content"] == "Old"
+            assert not server.llm_coordinator.chat_active
+            new = asyncio.create_task(consume(await server.chat({"message": "New", "session_id": "s"})))
+            await asyncio.wait_for(new_active.wait(), 1)
+            release.set()
+            assert [e["type"] for e in await asyncio.wait_for(old, 2)] == ["final", "done"]
+            # Old completion must not release the newer chat's coordinator.
+            assert server.llm_coordinator.chat_active and server.llm_coordinator.lock.locked()
+            assert service.log()["suggestions"] == []
+            assert len(service.llm.calls) == (0 if queued else 1)
+        finally:
+            release.set();finish_new.set()
+            if new: await new
+            await old
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["judge", "pipeline", "confirmation_only"])
+def test_failed_or_confirmation_only_turn_is_safe(server, monkeypatch, failure):
+    monkeypatch.setattr(server, "ollama_status", lambda: {"reachable": True, "model_available": True})
+    async def run(query, session_id, emit, confirm):
+        if failure == "pipeline": raise RuntimeError("pipeline failed")
+        await emit({"type": "final", "answer": "Confirmation reply", "trace": []})
+        return {"answer": "Confirmation reply", "trace": []}
+    async def broken(*args): raise RuntimeError("judge failed")
+    monkeypatch.setattr(server, "_run_chat_pipeline", run)
+    if failure == "judge":monkeypatch.setattr(server.suggest, "after_reply", broken)
+    async def scenario():
+        response = await server.chat({"message": "Query", "session_id": "safe"})
+        events = [json.loads(p.removeprefix("data: ")) async for p in response.body_iterator]
+        assert [e["type"] for e in events] == (["error", "done"] if failure == "pipeline" else ["final", "done"])
+        if failure != "pipeline": assert server.history("safe")["messages"][-1]["content"] == "Confirmation reply"
+        assert not server.llm_coordinator.chat_active
+    asyncio.run(scenario())

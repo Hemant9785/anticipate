@@ -46,11 +46,12 @@ class CapabilityIndex:
                 except OSError:
                     pass
 
-    def top(self, query_text, k):
+    def top(self, query_text, k, tools_used=()):
         self.build_index()
         vectors = self.embed_fn([query_text], "query")
         if not valid_vectors(vectors, 1):
             raise ValueError("Invalid query embedding")
         ranked = sorted(zip(self.catalog, self.vectors), key=lambda pair: cosine(vectors[0], pair[1]), reverse=True)
         selected = [c for c, _ in ranked[:k]]
-        return selected + [c for c in self.catalog if c.get("always_include", False) and c not in selected]
+        return selected + [c for c in self.catalog if c not in selected and
+                           (c.get("always_include", False) or set(c["tools"]).intersection(tools_used))]

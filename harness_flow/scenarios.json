@@ -2028,8 +2028,8 @@
     },
     {
       "id": "topic_suggestion",
-      "label": "Tesla returns trigger a planned briefing",
-      "desc": "New topics start at zero; two separated returns trigger the judge, then Accept previews a planned Scheduled tasks specification.",
+      "label": "Three consecutive Tesla messages, reply, judge, chip",
+      "desc": "Two follow-ups after the first Tesla message trigger judging after the reply; Accept previews a planned specification.",
       "evidence": {
         "kind": "offline reconstruction",
         "sources": [
@@ -2041,13 +2041,13 @@
           "harness/suggest/service.py",
           "harness/ui/app.js"
         ],
-        "note": "Counter values and behavior follow offline tests; Tesla/Goa names, chip sentence, selected ID and pattern are supplied real-run observations. Other topic, query wording, task text, IDs and clock below are illustrative. This is not a captured full chat trace."
+        "note": "Offline reconstruction with illustrative Tesla queries and reply; counter, stream and acceptance behavior use fakes."
       },
       "memory": {
         "sections": [
           [
             "topics",
-            "Topic return counters"
+            "Topic follow-up counters"
           ],
           [
             "suggestions",
@@ -2062,13 +2062,13 @@
       "steps": [
         {
           "title": "Tesla stock is new",
-          "plain": "The first topic is stored at count 0; no retrieval or judge runs.",
+          "plain": "New topics start at 0; each later Tesla message increments. Count 2 triggers after the reply and resets to 0.",
           "active_nodes": [
             "suggest_topics"
           ],
           "active_edges": [
             [
-              "tm",
+              "assistant",
               "suggest_topics"
             ]
           ],
@@ -2081,7 +2081,8 @@
                 "is_returning_topic": false,
                 "new_topic": "Tesla stock"
               },
-              "query": "What is Tesla stock trading at?"
+              "query": "What is Tesla stock trading at?",
+              "suggest_topic_followups": 2
             },
             "output": {
               "topic": "Tesla stock",
@@ -2096,54 +2097,17 @@
               {
                 "section": "topics",
                 "id": "Tesla stock",
-                "text": "Tesla stock: 0 returns"
+                "text": "Tesla stock: 0 follow-ups"
               }
             ],
             "remove": []
           },
           "llm_calls_so_far": 0,
-          "note": ""
+          "note": "Consecutive topic messages count using the pre-turn topic name."
         },
         {
-          "title": "Goa trip is new",
-          "plain": "Switch to Goa trip, also count 0.",
-          "active_nodes": [
-            "suggest_topics"
-          ],
-          "active_edges": [],
-          "token": "Goa trip is new",
-          "io": {
-            "node": "suggest_topics",
-            "input": {
-              "topic_result": {
-                "new_topic": "Goa trip"
-              },
-              "query": "Help me plan a Goa trip."
-            },
-            "output": {
-              "topic": "Goa trip",
-              "count": 0,
-              "returning": false,
-              "judge_called": false
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [
-              {
-                "section": "topics",
-                "id": "Goa trip",
-                "text": "Goa trip: 0 returns"
-              }
-            ],
-            "remove": []
-          },
-          "llm_calls_so_far": 0,
-          "note": ""
-        },
-        {
-          "title": "First return is below threshold",
-          "plain": "Returning to Tesla stock increments to 1. With threshold 2 this produces no judge call.",
+          "title": "Second consecutive Tesla message counts one",
+          "plain": "New topics start at 0; each later Tesla message increments. Count 2 triggers after the reply and resets to 0.",
           "active_nodes": [
             "suggest_topics"
           ],
@@ -2153,52 +2117,11 @@
             "node": "suggest_topics",
             "input": {
               "topic_result": {
-                "is_returning_topic": true,
-                "returning_topic_name": "Tesla stock"
-              },
-              "suggest_topic_returns": 2
-            },
-            "output": {
-              "topic": "Tesla stock",
-              "count": 1,
-              "returning": true,
-              "judge_called": false
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [
-              {
-                "section": "topics",
-                "id": "Tesla stock",
-                "text": "Tesla stock: 1 returns"
-              }
-            ],
-            "remove": [
-              {
-                "section": "topics",
-                "id": "Tesla stock"
-              }
-            ]
-          },
-          "llm_calls_so_far": 0,
-          "note": "Only returns count; embedding resolution chooses the stored topic."
-        },
-        {
-          "title": "Same-topic follow-up does not increment",
-          "plain": "A consecutive Tesla message remains at count 1 and makes no judge call.",
-          "active_nodes": [
-            "suggest_topics"
-          ],
-          "active_edges": [],
-          "token": "Same-topic follow-up does not increment",
-          "io": {
-            "node": "suggest_topics",
-            "input": {
-              "topic_result": {
                 "is_same_topic": true
               },
-              "current_topic_name": "Tesla stock"
+              "suggest_topic_followups": 2,
+              "current_topic_name": "Tesla stock",
+              "query": "What is the latest Tesla stock price?"
             },
             "output": {
               "topic": "Tesla stock",
@@ -2213,7 +2136,7 @@
               {
                 "section": "topics",
                 "id": "Tesla stock",
-                "text": "Tesla stock: 1 returns"
+                "text": "Tesla stock: 1 follow-ups"
               }
             ],
             "remove": [
@@ -2224,53 +2147,44 @@
             ]
           },
           "llm_calls_so_far": 0,
-          "note": ""
+          "note": "Consecutive topic messages count using the pre-turn topic name."
         },
         {
-          "title": "Visit another topic",
-          "plain": "A different topic separates the next return.",
+          "title": "Reply arrives and input is usable",
+          "plain": "Normal harness finishes the third Tesla reply, saves the session and releases the coordinator before judging.",
           "active_nodes": [
-            "suggest_topics"
+            "assistant"
           ],
           "active_edges": [],
-          "token": "Visit another topic",
+          "token": "Reply first",
           "io": {
-            "node": "suggest_topics",
+            "node": "assistant",
             "input": {
-              "topic_result": {
-                "new_topic": "Weekend meals"
-              }
+              "query": "What is Tesla share price?"
             },
             "output": {
-              "topic": "Weekend meals",
-              "count": 0,
-              "returning": false,
-              "judge_called": false
+              "type": "final",
+              "answer": "Here is the latest Tesla stock information from the web search.",
+              "trace": []
             }
           },
           "prompt_vars": {},
           "memory_delta": {
-            "add": [
-              {
-                "section": "topics",
-                "id": "Weekend meals",
-                "text": "Weekend meals: 0 returns"
-              }
-            ],
+            "add": [],
             "remove": []
           },
           "llm_calls_so_far": 0,
-          "note": "Weekend meals is an illustrative intervening topic."
+          "note": "SSE order: final, suggestion, done."
         },
         {
-          "title": "Tesla share price resolves and reaches two",
-          "plain": "TopicMonitor says returning. Name embedding similarity resolves Tesla share price to Tesla stock; increment to 2 triggers, and reset stores 0 before judging.",
+          "title": "Third consecutive Tesla message counts two",
+          "plain": "New topics start at 0; each later Tesla message increments. Count 2 triggers after the reply and resets to 0.",
           "active_nodes": [
             "suggest_topics"
           ],
           "active_edges": [
             [
-              "tm",
+              "assistant",
               "suggest_topics"
             ],
             [
@@ -2283,15 +2197,16 @@
             "node": "suggest_topics",
             "input": {
               "topic_result": {
-                "is_returning_topic": true,
-                "returning_topic_name": "Tesla share price"
+                "is_same_topic": true
               },
-              "suggest_topic_returns": 2
+              "suggest_topic_followups": 2,
+              "current_topic_name": "Tesla stock",
+              "query": "What is Tesla share price?"
             },
             "output": {
               "topic": "Tesla stock",
               "count": 2,
-              "returning": true,
+              "returning": false,
               "stored_count_after_trigger": 0,
               "judge_called": true
             }
@@ -2302,7 +2217,7 @@
               {
                 "section": "topics",
                 "id": "Tesla stock",
-                "text": "Tesla stock: 0 returns"
+                "text": "Tesla stock: 0 follow-ups"
               }
             ],
             "remove": [
@@ -2313,11 +2228,11 @@
             ]
           },
           "llm_calls_so_far": 0,
-          "note": ""
+          "note": "Consecutive topic messages count using the pre-turn topic name."
         },
         {
           "title": "Retrieve four plus Scheduled tasks",
-          "plain": "Top-k ranks four catalog entries; planned scheduled_tasks is appended because always_include is true.",
+          "plain": "Retrieve top-k plus always_include and every capability declaring web_search.",
           "active_nodes": [
             "suggest_retrieval"
           ],
@@ -2336,7 +2251,10 @@
             "node": "suggest_retrieval",
             "input": {
               "query_text": "What is Tesla share price?\nTesla stock",
-              "k": 4
+              "k": 4,
+              "tools_used": [
+                "web_search"
+              ]
             },
             "output": {
               "capabilities": [
@@ -2381,7 +2299,6 @@
             "node": "suggest_judge",
             "input": {
               "topic": "Tesla stock",
-              "returns": 2,
               "capabilities": [
                 "web_researcher",
                 "health_analyzer",
@@ -2389,7 +2306,19 @@
                 "calendar_manager",
                 "scheduled_tasks"
               ],
-              "declined": []
+              "declined": [],
+              "followups": 2,
+              "assistant_response": "Here is the latest Tesla stock information from the web search.",
+              "tools_used": [
+                "web_search"
+              ],
+              "recent": [
+                "What is Tesla stock trading at?",
+                "What is the latest Tesla stock price?"
+              ],
+              "user_query": "What is Tesla share price?",
+              "user_profile": "",
+              "now": "2026-12-10T12:00:00+05:30"
             },
             "output": {
               "pattern": "Tesla stock price monitoring",
@@ -2404,13 +2333,15 @@
           "prompt_vars": {
             "suggest_judge": {
               "topic": "\"Tesla stock\"",
-              "returns": "2",
               "recent": "[\"What is Tesla stock trading at?\", \"What is the latest Tesla stock price?\"]",
               "user_query": "\"What is Tesla share price?\"",
               "user_profile": "\"\"",
               "now": "\"2026-12-10T12:00:00+05:30\"",
               "declined": "[]",
-              "capability_cards": "- web_researcher [available now]: Research public information to help you learn, compare choices and make progress on professional interests or personal goals. Ideas: Compare options against the user's priorities; Follow developments in a field of interest; Gather evidence for a decision or learning goal\n- health_analyzer [planned: hand off]: Plan reviews of personal health records and habits to help you understand trends and prepare useful questions about your goals. Ideas: Define a review of trends across health records; Plan a clear summary of habits and progress; Prepare questions to discuss with a health professional\n- notes_keeper [available now]: Keep useful information, work knowledge and personal plans in clear private notes that are easy to find and maintain. Ideas: Collect related information into useful notes; Turn scattered plans into clear next steps; Review saved knowledge and remove outdated notes\n- calendar_manager [available now]: Help balance work, personal commitments and recurring routines by reviewing your calendar and arranging clear, practical events. Ideas: Review upcoming commitments and available time; Arrange time for work and personal goals; Keep event details accurate as plans change\n- scheduled_tasks [planned: hand off]: Plan recurring assistance that could reduce routine effort and support ongoing work, habits or goals at useful times. Ideas: Define recurring briefings around ongoing interests; Plan regular reviews of goals and commitments; Specify routine preparation at chosen times"
+              "capability_cards": "- web_researcher [available now]: Research public information to help you learn, compare choices and make progress on professional interests or personal goals. Ideas: Compare options against the user's priorities; Follow developments in a field of interest; Gather evidence for a decision or learning goal\n- health_analyzer [planned: hand off]: Plan reviews of personal health records and habits to help you understand trends and prepare useful questions about your goals. Ideas: Define a review of trends across health records; Plan a clear summary of habits and progress; Prepare questions to discuss with a health professional\n- notes_keeper [available now]: Keep useful information, work knowledge and personal plans in clear private notes that are easy to find and maintain. Ideas: Collect related information into useful notes; Turn scattered plans into clear next steps; Review saved knowledge and remove outdated notes\n- calendar_manager [available now]: Help balance work, personal commitments and recurring routines by reviewing your calendar and arranging clear, practical events. Ideas: Review upcoming commitments and available time; Arrange time for work and personal goals; Keep event details accurate as plans change\n- scheduled_tasks [planned: hand off]: Plan recurring assistance that could reduce routine effort and support ongoing work, habits or goals at useful times. Ideas: Define recurring briefings around ongoing interests; Plan regular reviews of goals and commitments; Specify routine preparation at chosen times",
+              "followups": "2",
+              "assistant_response": "\"Here is the latest Tesla stock information from the web search.\"",
+              "tools_used": "[\"web_search\"]"
             }
           },
           "memory_delta": {
@@ -2421,8 +2352,8 @@
           "note": "Counter covers sidecar model calls only; normal chat TopicMonitor/Gate/assistant calls are omitted. One valid JSON response assumed."
         },
         {
-          "title": "Chip arrives while chat is working",
-          "plain": "No mute and no remaining cooldown allow the chip; persist cooldown 10 and emit suggestion. UI shows Because: Tesla stock price monitoring.",
+          "title": "Chip arrives after the reply",
+          "plain": "After final, emit suggestion only for the latest session turn, then done. Input is already usable.",
           "active_nodes": [
             "suggest_state",
             "suggest_service",
@@ -2715,14 +2646,6 @@
               {
                 "section": "topics",
                 "id": "Tesla stock"
-              },
-              {
-                "section": "topics",
-                "id": "Goa trip"
-              },
-              {
-                "section": "topics",
-                "id": "Weekend meals"
               },
               {
                 "section": "suggestions",
