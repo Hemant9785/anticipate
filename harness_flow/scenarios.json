@@ -2027,79 +2027,329 @@
       ]
     },
     {
-      "id": "cron_suggestion",
-      "label": "Repeat stock lookup offers Cron",
-      "desc": "A second similar read produces Cron + web_search while chat works. Dislike mutes the combination; a direct calendar write produces no chip. The chip configures no automation.",
+      "id": "topic_suggestion",
+      "label": "Tesla returns trigger a planned briefing",
+      "desc": "New topics start at zero; two separated returns trigger the judge, then Accept previews a planned Scheduled tasks specification.",
       "evidence": {
         "kind": "offline reconstruction",
         "sources": [
+          "harness/tests/test_suggest_topics.py",
           "harness/tests/test_suggest_service.py",
-          "harness/tests/test_suggest_state.py",
-          "harness/tests/test_suggest_matcher.py",
-          "harness/suggest/catalog/web_search.json",
-          "HARNESS_README.md"
+          "harness/tests/test_suggest_retrieval.py",
+          "harness/tests/test_suggest_judge.py",
+          "harness/suggest/catalog/scheduled_tasks.json",
+          "harness/suggest/service.py",
+          "harness/ui/app.js"
         ],
-        "note": "Values and shapes follow repository tests/README. IDs, zero-ms timing, prose and choices are illustrative; no live model transcript is claimed."
+        "note": "Counter values and behavior follow offline tests; Tesla/Goa names, chip sentence, selected ID and pattern are supplied real-run observations. Other topic, query wording, task text, IDs and clock below are illustrative. This is not a captured full chat trace."
       },
       "memory": {
         "sections": [
           [
-            "facts",
-            "People and facts"
-          ],
-          [
-            "cache",
-            "Fresh research"
-          ],
-          [
-            "loops",
-            "Open loops"
-          ],
-          [
-            "artifacts",
-            "Proposed artifacts"
+            "topics",
+            "Topic return counters"
           ],
           [
             "suggestions",
-            "Suggestion state"
+            "Suggestions and feedback"
           ]
         ],
         "initial": {
-          "facts": [],
-          "cache": [],
-          "loops": [],
-          "artifacts": [],
+          "topics": [],
           "suggestions": []
         }
       },
       "steps": [
         {
-          "title": "First Tesla lookup starts chat and embeddings",
-          "plain": "Chat runs in a worker while the sidecar embeds the same message once.",
+          "title": "Tesla stock is new",
+          "plain": "The first topic is stored at count 0; no retrieval or judge runs.",
           "active_nodes": [
-            "ingress",
-            "suggest_embed"
+            "suggest_topics"
           ],
           "active_edges": [
             [
-              "ingress",
-              "suggest_embed"
-            ],
-            [
-              "ingress",
-              "retrieve"
+              "tm",
+              "suggest_topics"
             ]
           ],
-          "token": "ingress",
+          "token": "Tesla stock is new",
           "io": {
-            "node": "ingress",
+            "node": "suggest_topics",
             "input": {
-              "message": "What's the Tesla stock price today?",
-              "session_id": "default"
+              "topic_result": {
+                "is_same_topic": false,
+                "is_returning_topic": false,
+                "new_topic": "Tesla stock"
+              },
+              "query": "What is Tesla stock trading at?"
             },
             "output": {
-              "message": "What's the Tesla stock price today?",
-              "session_id": "default"
+              "topic": "Tesla stock",
+              "count": 0,
+              "returning": false,
+              "judge_called": false
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Tesla stock",
+                "text": "Tesla stock: 0 returns"
+              }
+            ],
+            "remove": []
+          },
+          "llm_calls_so_far": 0,
+          "note": ""
+        },
+        {
+          "title": "Goa trip is new",
+          "plain": "Switch to Goa trip, also count 0.",
+          "active_nodes": [
+            "suggest_topics"
+          ],
+          "active_edges": [],
+          "token": "Goa trip is new",
+          "io": {
+            "node": "suggest_topics",
+            "input": {
+              "topic_result": {
+                "new_topic": "Goa trip"
+              },
+              "query": "Help me plan a Goa trip."
+            },
+            "output": {
+              "topic": "Goa trip",
+              "count": 0,
+              "returning": false,
+              "judge_called": false
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Goa trip",
+                "text": "Goa trip: 0 returns"
+              }
+            ],
+            "remove": []
+          },
+          "llm_calls_so_far": 0,
+          "note": ""
+        },
+        {
+          "title": "First return is below threshold",
+          "plain": "Returning to Tesla stock increments to 1. With threshold 2 this produces no judge call.",
+          "active_nodes": [
+            "suggest_topics"
+          ],
+          "active_edges": [],
+          "token": "First return is below threshold",
+          "io": {
+            "node": "suggest_topics",
+            "input": {
+              "topic_result": {
+                "is_returning_topic": true,
+                "returning_topic_name": "Tesla stock"
+              },
+              "suggest_topic_returns": 2
+            },
+            "output": {
+              "topic": "Tesla stock",
+              "count": 1,
+              "returning": true,
+              "judge_called": false
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Tesla stock",
+                "text": "Tesla stock: 1 returns"
+              }
+            ],
+            "remove": [
+              {
+                "section": "topics",
+                "id": "Tesla stock"
+              }
+            ]
+          },
+          "llm_calls_so_far": 0,
+          "note": "Only returns count; embedding resolution chooses the stored topic."
+        },
+        {
+          "title": "Same-topic follow-up does not increment",
+          "plain": "A consecutive Tesla message remains at count 1 and makes no judge call.",
+          "active_nodes": [
+            "suggest_topics"
+          ],
+          "active_edges": [],
+          "token": "Same-topic follow-up does not increment",
+          "io": {
+            "node": "suggest_topics",
+            "input": {
+              "topic_result": {
+                "is_same_topic": true
+              },
+              "current_topic_name": "Tesla stock"
+            },
+            "output": {
+              "topic": "Tesla stock",
+              "count": 1,
+              "returning": false,
+              "judge_called": false
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Tesla stock",
+                "text": "Tesla stock: 1 returns"
+              }
+            ],
+            "remove": [
+              {
+                "section": "topics",
+                "id": "Tesla stock"
+              }
+            ]
+          },
+          "llm_calls_so_far": 0,
+          "note": ""
+        },
+        {
+          "title": "Visit another topic",
+          "plain": "A different topic separates the next return.",
+          "active_nodes": [
+            "suggest_topics"
+          ],
+          "active_edges": [],
+          "token": "Visit another topic",
+          "io": {
+            "node": "suggest_topics",
+            "input": {
+              "topic_result": {
+                "new_topic": "Weekend meals"
+              }
+            },
+            "output": {
+              "topic": "Weekend meals",
+              "count": 0,
+              "returning": false,
+              "judge_called": false
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Weekend meals",
+                "text": "Weekend meals: 0 returns"
+              }
+            ],
+            "remove": []
+          },
+          "llm_calls_so_far": 0,
+          "note": "Weekend meals is an illustrative intervening topic."
+        },
+        {
+          "title": "Tesla share price resolves and reaches two",
+          "plain": "TopicMonitor says returning. Name embedding similarity resolves Tesla share price to Tesla stock; increment to 2 triggers, and reset stores 0 before judging.",
+          "active_nodes": [
+            "suggest_topics"
+          ],
+          "active_edges": [
+            [
+              "tm",
+              "suggest_topics"
+            ],
+            [
+              "suggest_topics",
+              "suggest_retrieval"
+            ]
+          ],
+          "token": "Tesla share price resolves and reaches two",
+          "io": {
+            "node": "suggest_topics",
+            "input": {
+              "topic_result": {
+                "is_returning_topic": true,
+                "returning_topic_name": "Tesla share price"
+              },
+              "suggest_topic_returns": 2
+            },
+            "output": {
+              "topic": "Tesla stock",
+              "count": 2,
+              "returning": true,
+              "stored_count_after_trigger": 0,
+              "judge_called": true
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "topics",
+                "id": "Tesla stock",
+                "text": "Tesla stock: 0 returns"
+              }
+            ],
+            "remove": [
+              {
+                "section": "topics",
+                "id": "Tesla stock"
+              }
+            ]
+          },
+          "llm_calls_so_far": 0,
+          "note": ""
+        },
+        {
+          "title": "Retrieve four plus Scheduled tasks",
+          "plain": "Top-k ranks four catalog entries; planned scheduled_tasks is appended because always_include is true.",
+          "active_nodes": [
+            "suggest_retrieval"
+          ],
+          "active_edges": [
+            [
+              "suggest_catalog",
+              "suggest_retrieval"
+            ],
+            [
+              "suggest_retrieval",
+              "suggest_judge"
+            ]
+          ],
+          "token": "Retrieve four plus Scheduled tasks",
+          "io": {
+            "node": "suggest_retrieval",
+            "input": {
+              "query_text": "What is Tesla share price?\nTesla stock",
+              "k": 4
+            },
+            "output": {
+              "capabilities": [
+                "web_researcher",
+                "health_analyzer",
+                "notes_keeper",
+                "calendar_manager",
+                "scheduled_tasks"
+              ],
+              "cache_key_fields": [
+                "catalog_hash",
+                "model_name"
+              ]
             }
           },
           "prompt_vars": {},
@@ -2108,264 +2358,229 @@
             "remove": []
           },
           "llm_calls_so_far": 0,
-          "note": "Parallel SSE events, not token streaming; index vectors may already be warmed."
+          "note": "Top-four peer IDs illustrate the shape; actual model rankings vary. scheduled_tasks is always included."
         },
         {
-          "title": "One query vector, reused",
-          "plain": "The illustrative two-dimensional embedding shape matches offline tests; production dimensions depend on the model.",
+          "title": "Judge identifies a repeated monitoring need",
+          "plain": "The judge returns the observed Tesla offer. Structural validation checks retrieved IDs, strings, types and declined combinations.",
           "active_nodes": [
-            "suggest_embed"
+            "suggest_judge"
           ],
           "active_edges": [
             [
-              "suggest_embed",
-              "suggest_match"
-            ]
-          ],
-          "token": "suggest_embed",
-          "io": {
-            "node": "suggest_embed",
-            "input": {
-              "model": "nomic-embed-text",
-              "input": [
-                "search_query: What's the Tesla stock price today?"
-              ]
-            },
-            "output": {
-              "embeddings": [
-                [
-                  1,
-                  0
-                ]
-              ]
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 0,
-          "note": "Embedding API call is not counted as a generative LLM call."
-        },
-        {
-          "title": "First read is observed without a chip",
-          "plain": "Web search is the best read capability, but suggest_alone=false; direct-use suppression also applies to the explicit question.",
-          "active_nodes": [
-            "suggest_match",
-            "suggest_state"
-          ],
-          "active_edges": [
+              "suggest_retrieval",
+              "suggest_judge"
+            ],
             [
-              "suggest_match",
+              "suggest_judge",
               "suggest_state"
             ]
           ],
-          "token": "suggest_match",
+          "token": "Judge identifies a repeated monitoring need",
           "io": {
-            "node": "suggest_match",
+            "node": "suggest_judge",
             "input": {
-              "message": "What's the Tesla stock price today?",
-              "vector": [
-                1,
-                0
-              ]
+              "topic": "Tesla stock",
+              "returns": 2,
+              "capabilities": [
+                "web_researcher",
+                "health_analyzer",
+                "notes_keeper",
+                "calendar_manager",
+                "scheduled_tasks"
+              ],
+              "declined": []
             },
             "output": {
-              "vector": [
-                1,
-                0
+              "pattern": "Tesla stock price monitoring",
+              "suggest": true,
+              "capabilities": [
+                "scheduled_tasks"
               ],
-              "ranked": [
-                {
-                  "id": "web_search",
-                  "score": 0.9,
-                  "cue_hits": [
-                    "stock price"
-                  ]
-                }
-              ],
-              "direct_use": [
-                "web_search"
-              ],
-              "suggestions": [],
-              "top_primary": "web_search",
-              "is_read": true
+              "user_msg": "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?",
+              "agent_prompt": "Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running."
             }
           },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [
-              {
-                "section": "suggestions",
-                "id": "cluster1",
-                "text": "web_search read cluster: count=1, samples=1."
-              }
-            ],
-            "remove": []
-          },
-          "llm_calls_so_far": 0
-        },
-        {
-          "title": "First chat completes its lookup",
-          "plain": "A normal tool turn finishes; successful web_search usage is recorded for familiarity.",
-          "active_nodes": [
-            "suggest_service"
-          ],
-          "active_edges": [
-            [
-              "executor",
-              "suggest_service"
-            ]
-          ],
-          "token": "suggest_service",
-          "io": {
-            "node": "suggest_service",
-            "input": {
-              "turn_id": "turn1",
-              "tools_used": [
-                "web_search"
-              ]
-            },
-            "output": {
-              "id": "usage1",
-              "capability_id": "web_search",
-              "created_at": "2026-12-09T12:00:00+05:30"
+          "prompt_vars": {
+            "suggest_judge": {
+              "topic": "\"Tesla stock\"",
+              "returns": "2",
+              "recent": "[\"What is Tesla stock trading at?\", \"What is the latest Tesla stock price?\"]",
+              "user_query": "\"What is Tesla share price?\"",
+              "user_profile": "\"\"",
+              "now": "\"2026-12-10T12:00:00+05:30\"",
+              "declined": "[]",
+              "capability_cards": "- web_researcher [available now]: Research public information to help you learn, compare choices and make progress on professional interests or personal goals. Ideas: Compare options against the user's priorities; Follow developments in a field of interest; Gather evidence for a decision or learning goal\n- health_analyzer [planned: hand off]: Plan reviews of personal health records and habits to help you understand trends and prepare useful questions about your goals. Ideas: Define a review of trends across health records; Plan a clear summary of habits and progress; Prepare questions to discuss with a health professional\n- notes_keeper [available now]: Keep useful information, work knowledge and personal plans in clear private notes that are easy to find and maintain. Ideas: Collect related information into useful notes; Turn scattered plans into clear next steps; Review saved knowledge and remove outdated notes\n- calendar_manager [available now]: Help balance work, personal commitments and recurring routines by reviewing your calendar and arranging clear, practical events. Ideas: Review upcoming commitments and available time; Arrange time for work and personal goals; Keep event details accurate as plans change\n- scheduled_tasks [planned: hand off]: Plan recurring assistance that could reduce routine effort and support ongoing work, habits or goals at useful times. Ideas: Define recurring briefings around ongoing interests; Plan regular reviews of goals and commitments; Specify routine preparation at chosen times"
             }
           },
-          "prompt_vars": {},
           "memory_delta": {
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 6,
-          "note": "Six illustrative calls: TopicMonitor, Gate, ToolPlanner, Observer, Assistant, incremental extraction. Cleanup is not due."
-        },
-        {
-          "title": "Reword the same read",
-          "plain": "The sidecar embeds the reworded stock request during the next chat turn.",
-          "active_nodes": [
-            "suggest_embed"
-          ],
-          "active_edges": [
-            [
-              "ingress",
-              "suggest_embed"
-            ],
-            [
-              "suggest_embed",
-              "suggest_match"
-            ]
-          ],
-          "token": "suggest_embed",
-          "io": {
-            "node": "suggest_embed",
-            "input": {
-              "model": "nomic-embed-text",
-              "input": [
-                "search_query: Tesla stock price update"
-              ]
-            },
-            "output": {
-              "embeddings": [
-                [
-                  0.99,
-                  0.01
-                ]
-              ]
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 6
-        },
-        {
-          "title": "Second similar read fires",
-          "plain": "Same capability/read flag and cosine above .80 reach count two; repeat count resets to zero while centroid samples remain two.",
-          "active_nodes": [
-            "suggest_state"
-          ],
-          "active_edges": [
-            [
-              "suggest_match",
-              "suggest_state"
-            ],
-            [
-              "suggest_state",
-              "suggest_service"
-            ]
-          ],
-          "token": "suggest_state",
-          "io": {
-            "node": "suggest_state",
-            "input": {
-              "vector": [
-                0.99,
-                0.01
-              ],
-              "capability_id": "web_search",
-              "is_read": true,
-              "label": "Tesla stock price update"
-            },
-            "output": {
-              "cluster_id": "cluster1",
-              "capability_id": "web_search",
-              "count": 2
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [
-              {
-                "section": "suggestions",
-                "id": "cluster1",
-                "text": "web_search read cluster: count=0, samples=2; repeat fired."
-              }
-            ],
-            "remove": []
-          },
-          "llm_calls_so_far": 6,
-          "note": "Repeat override occurs before ordinary direct-use suppression and is not discounted by familiarity."
+          "llm_calls_so_far": 1,
+          "note": "Counter covers sidecar model calls only; normal chat TopicMonitor/Gate/assistant calls are omitted. One valid JSON response assumed."
         },
         {
           "title": "Chip arrives while chat is working",
-          "plain": "Repeat has priority and the catalog supplies the exact title/reason. The chip appears before the final answer.",
+          "plain": "No mute and no remaining cooldown allow the chip; persist cooldown 10 and emit suggestion. UI shows Because: Tesla stock price monitoring.",
           "active_nodes": [
+            "suggest_state",
             "suggest_service",
             "suggest_chip"
           ],
           "active_edges": [
             [
+              "suggest_state",
+              "suggest_service"
+            ],
+            [
               "suggest_service",
               "suggest_chip"
             ]
           ],
-          "token": "suggest_service",
+          "token": "Chip arrives while chat is working",
           "io": {
             "node": "suggest_service",
             "input": {
-              "query": "Tesla stock price update",
-              "turn_id": "turn2"
+              "verdict": {
+                "pattern": "Tesla stock price monitoring",
+                "suggest": true,
+                "capabilities": [
+                  "scheduled_tasks"
+                ],
+                "user_msg": "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?",
+                "agent_prompt": "Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running."
+              },
+              "muted_at": null,
+              "remaining": 0
             },
             "output": {
               "type": "suggestion",
               "suggestion": {
-                "id": "suggestion1",
-                "key": "cron+web_search",
+                "id": "tesla-topic-demo",
+                "key": "scheduled_tasks",
+                "title": "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?",
+                "reason": "Tesla stock price monitoring",
                 "capabilities": [
-                  "cron",
-                  "web_search"
+                  "scheduled_tasks"
                 ],
-                "title": "Automate your daily lookup",
-                "reason": "You look this up often. Cron could run the Web search for you on a schedule and bring you the result.",
-                "confidence": 0.9,
-                "source": "repeat",
-                "turn_id": "turn2",
-                "created_at": "2026-12-09T12:02:00+05:30"
+                "capability_names": [
+                  "Scheduled tasks"
+                ],
+                "agent_prompt": "Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+                "source": "topic",
+                "topic": "Tesla stock"
               }
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "suggestions",
+                "id": "tesla-chip",
+                "text": "scheduled_tasks offer shown; cooldown 10"
+              }
+            ],
+            "remove": []
+          },
+          "llm_calls_so_far": 1,
+          "note": ""
+        },
+        {
+          "title": "Accept assembles the Scheduled tasks skill",
+          "plain": "Accept records like and halves remaining cooldown from 10 to 5. The returned message contains the verbatim Scheduled tasks skill, then Task.",
+          "active_nodes": [
+            "suggest_accept"
+          ],
+          "active_edges": [
+            [
+              "suggest_chip",
+              "suggest_accept"
+            ]
+          ],
+          "token": "Accept assembles the Scheduled tasks skill",
+          "io": {
+            "node": "suggest_accept",
+            "input": {
+              "route": "POST /api/suggestions/tesla-topic-demo/accept",
+              "suggestion": {
+                "id": "tesla-topic-demo",
+                "key": "scheduled_tasks",
+                "title": "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?",
+                "reason": "Tesla stock price monitoring",
+                "capabilities": [
+                  "scheduled_tasks"
+                ],
+                "capability_names": [
+                  "Scheduled tasks"
+                ],
+                "agent_prompt": "Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+                "source": "topic",
+                "topic": "Tesla stock"
+              }
+            },
+            "output": {
+              "ok": true,
+              "message": "[Skill: Scheduled tasks]\nRead the request and relevant existing plans before writing. Ask for missing goal, schedule, time zone, inputs or desired output. Prefer a few well-named tasks. Write a clear specification including timing, actions, delivery and how to stop it for the user to confirm. This capability is planned: never claim a task is set up or will run. Keep private data out of web queries and outgoing messages. Use other tools when they help.\n\nTask: Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+              "executable": false,
+              "capabilities": [
+                {
+                  "id": "scheduled_tasks",
+                  "name": "Scheduled tasks",
+                  "status": "planned"
+                }
+              ],
+              "note": "This capability is not set up yet. Copy this specification to use it later."
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [
+              {
+                "section": "suggestions",
+                "id": "tesla-chip",
+                "text": "Accepted preview; planned, Copy only; cooldown 5"
+              }
+            ],
+            "remove": [
+              {
+                "section": "suggestions",
+                "id": "tesla-chip"
+              }
+            ]
+          },
+          "llm_calls_so_far": 1,
+          "note": ""
+        },
+        {
+          "title": "Planned preview offers Copy",
+          "plain": "The editable message is a specification: scheduled_tasks is planned, so executable=false. Copy does not send chat or create a schedule.",
+          "active_nodes": [
+            "suggest_accept"
+          ],
+          "active_edges": [],
+          "token": "Planned preview offers Copy",
+          "io": {
+            "node": "suggest_accept",
+            "input": {
+              "ok": true,
+              "message": "[Skill: Scheduled tasks]\nRead the request and relevant existing plans before writing. Ask for missing goal, schedule, time zone, inputs or desired output. Prefer a few well-named tasks. Write a clear specification including timing, actions, delivery and how to stop it for the user to confirm. This capability is planned: never claim a task is set up or will run. Keep private data out of web queries and outgoing messages. Use other tools when they help.\n\nTask: Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+              "executable": false,
+              "capabilities": [
+                {
+                  "id": "scheduled_tasks",
+                  "name": "Scheduled tasks",
+                  "status": "planned"
+                }
+              ],
+              "note": "This capability is not set up yet. Copy this specification to use it later."
+            },
+            "output": {
+              "editable_message": "[Skill: Scheduled tasks]\nRead the request and relevant existing plans before writing. Ask for missing goal, schedule, time zone, inputs or desired output. Prefer a few well-named tasks. Write a clear specification including timing, actions, delivery and how to stop it for the user to confirm. This capability is planned: never claim a task is set up or will run. Keep private data out of web queries and outgoing messages. Use other tools when they help.\n\nTask: Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+              "button": "Copy",
+              "executable": false,
+              "chat_sent": false
             }
           },
           "prompt_vars": {},
@@ -2373,14 +2588,13 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 6,
-          "note": "No generative sidecar call. Combo cooldown is max(30 Cron,20 web_search)=30 messages."
+          "llm_calls_so_far": 1,
+          "note": ""
         },
         {
-          "title": "Dislike mutes this combination",
-          "plain": "The user can dislike the chip before the running chat finishes.",
+          "title": "Dislike mutes the combination",
+          "plain": "Alternative branch from the original chip: choose Dislike instead of Accept. This persists a mute for exactly scheduled_tasks, which later judge inputs receive as declined.",
           "active_nodes": [
-            "suggest_chip",
             "suggest_state"
           ],
           "active_edges": [
@@ -2389,28 +2603,33 @@
               "suggest_state"
             ]
           ],
-          "token": "suggest_chip",
+          "token": "Dislike mutes the combination",
           "io": {
-            "node": "suggest_chip",
+            "node": "suggest_state",
             "input": {
-              "value": "dislike",
               "suggestion": {
-                "id": "suggestion1",
-                "key": "cron+web_search",
+                "id": "tesla-topic-demo",
+                "key": "scheduled_tasks",
+                "title": "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?",
+                "reason": "Tesla stock price monitoring",
                 "capabilities": [
-                  "cron",
-                  "web_search"
+                  "scheduled_tasks"
                 ],
-                "title": "Automate your daily lookup",
-                "reason": "You look this up often. Cron could run the Web search for you on a schedule and bring you the result.",
-                "confidence": 0.9,
-                "source": "repeat",
-                "turn_id": "turn2",
-                "created_at": "2026-12-09T12:02:00+05:30"
-              }
+                "capability_names": [
+                  "Scheduled tasks"
+                ],
+                "agent_prompt": "Prepare a specification for a recurring briefing about Tesla stock price monitoring. Ask me for the schedule and delivery preferences before setup, and explain what needs to be connected. Do not claim it is running.",
+                "source": "topic",
+                "topic": "Tesla stock"
+              },
+              "value": "dislike"
             },
             "output": {
-              "ok": true
+              "key": "scheduled_tasks",
+              "muted": true,
+              "declined": [
+                "scheduled_tasks"
+              ]
             }
           },
           "prompt_vars": {},
@@ -2418,171 +2637,101 @@
             "add": [
               {
                 "section": "suggestions",
-                "id": "mute1",
-                "text": "Muted cron+web_search until Settings unmute; memory unchanged."
+                "id": "tesla-chip",
+                "text": "Alternative: disliked, scheduled_tasks muted; cooldown 10"
               }
             ],
-            "remove": []
+            "remove": [
+              {
+                "section": "suggestions",
+                "id": "tesla-chip"
+              }
+            ]
           },
-          "llm_calls_so_far": 6
+          "llm_calls_so_far": 1,
+          "note": "Alternative branch resets to the shown chip state (cooldown 10); the accepted preview itself has Copy only."
         },
         {
-          "title": "Successful use withdraws the live chip",
-          "plain": "After the second tool turn, successful web_search overlaps the chip capabilities and a withdrawal event is sent.",
+          "title": "Undo from Settings",
+          "plain": "Unmute clears muted_at while keeping remaining cooldown.",
+          "active_nodes": [
+            "suggest_state"
+          ],
+          "active_edges": [],
+          "token": "Undo from Settings",
+          "io": {
+            "node": "suggest_state",
+            "input": {
+              "route": "DELETE /api/suggestions/muted/scheduled_tasks"
+            },
+            "output": {
+              "ok": true,
+              "muted": false,
+              "remaining": 10
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 1,
+          "note": "Alternative feedback branch; Undo clears mute, keeps cooldown 10."
+        },
+        {
+          "title": "Fresh start clears suggestion state",
+          "plain": "Clear counts, feedback, mute/cooldown keys, log, message clock and in-flight generation.",
           "active_nodes": [
             "suggest_service"
           ],
           "active_edges": [
             [
-              "executor",
+              "maintenance",
               "suggest_service"
-            ],
-            [
-              "suggest_service",
-              "suggest_chip"
             ]
           ],
-          "token": "suggest_service",
+          "token": "Fresh start clears suggestion state",
           "io": {
             "node": "suggest_service",
             "input": {
-              "turn_id": "turn2",
-              "tools_used": [
-                "web_search"
+              "route": "POST /api/data/clear",
+              "scopes": [
+                "fresh"
               ]
             },
             "output": {
-              "type": "suggestion_withdraw",
-              "id": "suggestion1"
+              "suggest_topics": 0,
+              "suggest_feedback": 0,
+              "suggest_keys": 0,
+              "suggest_log": 0,
+              "suggest_meta": 0,
+              "shown": []
             }
           },
           "prompt_vars": {},
           "memory_delta": {
             "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 12,
-          "note": "Dislike stays persisted even after withdrawal. This does not undo feedback."
-        },
-        {
-          "title": "Cleanup runs only in the background lane",
-          "plain": "After chat, cleanup is scheduled separately. With one cluster and fewer than ten messages it makes no LLM call.",
-          "active_nodes": [
-            "suggest_cleanup"
-          ],
-          "active_edges": [
-            [
-              "suggest_service",
-              "suggest_cleanup"
+            "remove": [
+              {
+                "section": "topics",
+                "id": "Tesla stock"
+              },
+              {
+                "section": "topics",
+                "id": "Goa trip"
+              },
+              {
+                "section": "topics",
+                "id": "Weekend meals"
+              },
+              {
+                "section": "suggestions",
+                "id": "tesla-chip"
+              }
             ]
-          ],
-          "token": "suggest_cleanup",
-          "io": {
-            "node": "suggest_cleanup",
-            "input": {
-              "force": false
-            },
-            "output": {
-              "checked": 0,
-              "merged": 0,
-              "errors": 0,
-              "skipped": true,
-              "reason": "not_due"
-            }
           },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 12,
-          "note": "No chip can originate from cleanup."
-        },
-        {
-          "title": "A direct calendar action produces no chip",
-          "plain": "The request is an imperative direct use. It is not a repeatable read.",
-          "active_nodes": [
-            "suggest_match"
-          ],
-          "active_edges": [
-            [
-              "suggest_embed",
-              "suggest_match"
-            ],
-            [
-              "suggest_match",
-              "suggest_state"
-            ]
-          ],
-          "token": "suggest_match",
-          "io": {
-            "node": "suggest_match",
-            "input": {
-              "message": "add this to my calendar",
-              "vector": [
-                0,
-                1
-              ]
-            },
-            "output": {
-              "vector": [
-                0,
-                1
-              ],
-              "ranked": [
-                {
-                  "id": "calendar",
-                  "score": 0.9,
-                  "cue_hits": [
-                    "calendar"
-                  ]
-                }
-              ],
-              "direct_use": [
-                "calendar"
-              ],
-              "suggestions": [],
-              "top_primary": "calendar",
-              "is_read": false
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 12,
-          "note": "No calendar chip and no Cron repeat; the separate chat still handles the requested calendar action."
-        },
-        {
-          "title": "Inspect muted combinations in Settings",
-          "plain": "Muted combinations use the actual key and timestamp shape.",
-          "active_nodes": [
-            "suggest_state"
-          ],
-          "active_edges": [],
-          "token": "suggest_state",
-          "io": {
-            "node": "suggest_state",
-            "input": {},
-            "output": {
-              "ok": true,
-              "items": [
-                {
-                  "key": "cron+web_search",
-                  "title": "Automate your daily lookup",
-                  "muted_at": "2026-12-09T12:02:00+05:30"
-                }
-              ]
-            }
-          },
-          "prompt_vars": {},
-          "memory_delta": {
-            "add": [],
-            "remove": []
-          },
-          "llm_calls_so_far": 12,
-          "note": "GET /api/suggestions/muted shape. DELETE of its URL-encoded key clears mute only, retaining remaining cooldown."
+          "llm_calls_so_far": 1,
+          "note": "Output illustrates resulting row counts, not the API deletion-count response. Cache/settings survive."
         }
       ]
     },

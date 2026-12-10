@@ -1,0 +1,18 @@
+{
+  "id": "calendar_manager",
+  "name": "Calendar manager",
+  "status": "available",
+  "tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event"
+  ],
+  "short_desc": "Help balance work, personal commitments and recurring routines by reviewing your calendar and arranging clear, practical events.",
+  "ideas": [
+    "Review upcoming commitments and available time",
+    "Arrange time for work and personal goals",
+    "Keep event details accurate as plans change"
+  ],
+  "prompt_if_selected": "Read the relevant calendar events before creating or deleting anything. Check for conflicts and duplicates. Ask for missing dates, times, duration or other essential details; use phone time to resolve relative dates. Prefer a few well-named events. Confirm the intended event before deleting it. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

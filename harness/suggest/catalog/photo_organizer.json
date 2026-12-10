@@ -1,30 +1,14 @@
 {
   "id": "photo_organizer",
-  "name": "Photo Organizer",
-  "kind": "suggest_only",
-  "role": "primary",
-  "description": "Find, group and tidy a photo library by people, trips or subjects.",
-  "examples": [
-    "My camera roll is full of duplicate holiday photos.",
-    "I wish all our wedding pictures were in one album.",
-    "It takes ages to find pictures of my dog on this phone.",
-    "Can my screenshots be separated from family photos?",
-    "I want to organize my photos by trip and date.",
-    "Which photos in my gallery are blurry or repeated?",
-    "Find all the pictures of my brother from last summer.",
-    "I want every photo that has my best friend in it.",
-    "Group my pictures by the people in them."
+  "name": "Photo organizer",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan a useful organization for personal or work photos so meaningful collections are easier to browse, find and maintain.",
+  "ideas": [
+    "Group photos into purposeful collections",
+    "Plan a consistent naming and album structure",
+    "Define a review process for duplicates and clutter"
   ],
-  "cues": [
-    "camera roll",
-    "duplicate",
-    "album",
-    "organize my photos",
-    "gallery"
-  ],
-  "read_type": true,
-  "cooldown_messages": 30,
-  "tool_prefixes": [],
-  "title_template": "Tidy your library with {name}",
-  "reason_template": "{name} could group your pictures and make them easier to find."
+  "prompt_if_selected": "Read the request and inspect available photo metadata or user-provided examples before proposing changes. Ask for missing collection scope, organization goals and preservation preferences. Prefer a few well-named collections. Write a clear specification for the user to confirm, including review before moving or deleting originals. This capability is planned: never claim photos have been organized or that processing is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
 }

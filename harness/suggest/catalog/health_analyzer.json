@@ -1,21 +1,14 @@
 {
   "id": "health_analyzer",
-  "name": "Health Analyzer",
-  "kind": "suggest_only",
-  "role": "primary",
-  "description": "Summarize personal activity and sleep records and notice trends over time.",
-  "examples": [
-    "How has my step count changed this week?",
-    "I would like to understand the sleep data from my watch.",
-    "Am I walking more than I did last month?",
-    "What patterns can I see in my workout history?",
-    "Can I compare my sleep duration on weekdays and weekends?",
-    "I want a weekly summary of my activity and heart rate records."
+  "name": "Health analyzer",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan reviews of personal health records and habits to help you understand trends and prepare useful questions about your goals.",
+  "ideas": [
+    "Define a review of trends across health records",
+    "Plan a clear summary of habits and progress",
+    "Prepare questions to discuss with a health professional"
   ],
-  "cues": ["step count", "sleep", "workout", "heart rate", "activity"],
-  "read_type": true,
-  "cooldown_messages": 30,
-  "tool_prefixes": [],
-  "title_template": "See trends with {name}",
-  "reason_template": "{name} could summarize patterns in your activity and sleep records."
+  "prompt_if_selected": "Read the request and any user-provided records before proposing a review. Ask for missing goals, data scope, units and time range. Prefer a few well-named summaries. Write a clear specification for the user to confirm, including consent and data handling. Distinguish observations from medical conclusions and avoid diagnoses. This capability is planned: never claim records have been analyzed or monitoring is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
 }

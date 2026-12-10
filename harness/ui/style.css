@@ -261,6 +261,9 @@ textarea{resize:vertical;min-height:72px}
 .suggestion-tags .chip{max-width:100%;white-space:normal}
 .suggestion-actions{margin-top:10px}
 .suggestion-actions button{min-height:32px}
+.suggestion-preview{margin-top:12px}
+.suggestion-preview label{display:block;font-size:12px;font-weight:550;color:var(--ink2);margin-bottom:5px}
+.suggestion-preview textarea{min-height:120px;line-height:1.45}
 .suggestion-chip .suggestion-thanks{margin:0;padding-right:30px;color:var(--brand)}
 .muted-suggestions-card{margin-top:16px}
 .muted-suggestions-card>h3{font-size:14px}

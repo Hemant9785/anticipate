@@ -104,7 +104,7 @@ class AgentPipeline:
             return original+result+hits[:4]
         except Exception: return original
 
-    async def run(self, query, session_id="default", emit=None, request_confirmation=None):
+    async def run(self, query, session_id="default", emit=None, request_confirmation=None, on_topic=None):
         trace=[]; tools_used=[]; emit=emit or (lambda event:None)
         try:
             from harness.agent.hooks import on_turn_start
@@ -131,6 +131,9 @@ class AgentPipeline:
         except Exception: pass
         topic=trace_stage(trace,"TopicMonitor",{"query":query,"now":now},lambda:TopicMonitor(self.llm).run(query,current_topic,history,existing_topics,now),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
+        if on_topic:
+            try: await on_topic(topic,query)
+            except Exception: pass  # Suggestion failures never fail a chat turn.
         gate=trace_stage(trace,"Gate",{"query":query,"memories":memories,"now":now},lambda:Gate(self.llm).run(query,memories,now,history),self.llm)
         await publish({"type":"trace","trace":trace[-1]})
         if gate["answerable"]:

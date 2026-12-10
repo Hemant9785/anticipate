@@ -21,18 +21,21 @@ The vector store has one minimal optional embedding-function hook so the existin
 
 ## Capability suggestions
 
-A suggest-only sidecar runs alongside chat. It embeds each message once with the configured `embedding_model`, matches catalog examples, and streams at most one bottom-left chip. It never executes tools. The example index warms in a background thread, builds lazily if needed, and caches at `harness/data/suggest_index.json`. Embedding failures are logged; a slow suggestion task is cancelled when chat finishes so it cannot hold up the reply.
+A suggest-only sidecar counts TopicMonitor returns to stored topics. Same-topic consecutive messages do not count. At `suggest_topic_returns` (default 2), it retrieves `suggest_top_k` capabilities (default 4) plus `always_include` cards and asks one LLM judge whether a repeated need warrants an offer. The main assistant never receives the catalog. Embedding and judge work runs in threads; unfinished sidecar tasks are cancelled at reply completion. Failures leave chat unaffected.
 
-The second similar read/check request can suggest Cron plus its capability; repeated writes do not. Repeat chips take priority over ordinary matches. Explicit tool requests suppress that capability, successful tool usage discounts familiar capabilities, and per-combination cooldowns limit repeats. A chip is withdrawn when the chat successfully uses one of its tool capabilities. Likes shorten cooldowns; dislikes mute the combination until Settings un-mutes it. Dislikes never enter memory. Fresh start, agent-state clearing, phone-data clearing, and `/api/reset` clear suggestion state. Cluster cleanup runs only through the coordinator's background idle lane and cannot create chips.
+The catalog index caches at `harness/data/suggest_index.json`, keyed by catalog hash and embedding model. The judge receives earlier user messages from topic memory, the profile, current query and phone time, retrieved cards and declined combinations. It produces the chip's offer, "Because" reason and a standalone task. There are no text cues or scenario-specific matching rules.
 
-`suggest_enabled` defaults to `true`; read or update it through `/api/settings`. Suggestion endpoints are:
+Accept previews assembled skill instructions and task text. Available capabilities can be sent as an ordinary chat message through the existing Gate, ToolPlanner, ActionGate and egress checks. Planned capabilities offer Copy with a note that they are not set up. Accept records a like; nothing executes in the accept route.
 
-- `POST /api/suggestions/{id}/feedback` with `{"value":"like"|"dislike","suggestion":{...}}` returns `{"ok":true}`.
+Likes shorten cooldowns; dislikes mute the exact capability combination until Settings un-mutes it. A chip is withdrawn if the reply successfully uses a selected capability's tools. Fresh start, agent-state clearing, phone-data clearing and `/api/reset` clear all suggestion state. `suggest_enabled` defaults to true. Numeric limits, cooldown and text caps are settings available through `/api/settings`.
+
+- `POST /api/suggestions/{id}/accept` accepts optional `{"suggestion":{...}}`, returning `ok`, `message`, `executable`, capability metadata and `note`.
+- `POST /api/suggestions/{id}/feedback` takes `{"value":"like"|"dislike","suggestion":{...}}` and returns `{"ok":true}`.
 - `GET /api/suggestions/muted` returns `{"ok":true,"items":[...]}`.
-- `DELETE /api/suggestions/muted/{key}` un-mutes a URL-encoded combination key, such as `calendar%2Bcron`.
-- `GET /api/suggestions/log` returns recent suggestions, intent clusters, and feedback for debugging.
+- `DELETE /api/suggestions/muted/{key}` un-mutes a URL-encoded sorted combination key.
+- `GET /api/suggestions/log` returns recent suggestions and feedback.
 
-To add a capability, add a validated JSON file under `harness/suggest/catalog/` with realistic examples, cues, templates, tool prefixes, read-type flag, and cooldown (see `harness/suggest/SPEC.md`). The catalog hash invalidates the example cache. Limits: matching uses embedding scores and deterministic write detection, so confusable intents can miss or produce false suggestions. Cron and trigger chips describe possibilities; they do not configure automation. Changing the embedding model requires deleting the example cache because its key currently tracks the catalog rather than the model. Run `python harness/scripts/smoke_suggest.py` manually for a 32-line embedding-only accuracy table; it never generates text and always exits successfully. Offline integration tests need no Ollama.
+Add capabilities using the declarative schema and interfaces in `harness/suggest/REDESIGN.md`. Run `python harness/scripts/smoke_judge.py` manually for live generic probes; pytest uses fakes and needs no Ollama. Judge quality needs live evaluation; structural validation cannot establish the usefulness of a suggestion.
 
 ## Phase 2: idle prediction and follow-up loops
 

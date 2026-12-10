@@ -1,41 +1,14 @@
 {
   "id": "message_trigger",
-  "name": "Message Trigger",
-  "kind": "suggest_only",
-  "role": "connector",
-  "description": "Watch for a message from a chosen contact or about a topic, then start a relevant follow-up.",
-  "examples": [
-    "Let me know when a message from the school arrives.",
-    "When Dad texts me about his flight, I want to notice it.",
-    "I keep checking for a text from the courier.",
-    "If Priya messages about a new meeting, it should go on my calendar.",
-    "A message from my manager about a deadline should become a reminder.",
-    "When a text about our booking arrives, flag it for me."
+  "name": "Message trigger",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan assistance around incoming messages to support communication, coordination and timely attention to ongoing commitments.",
+  "ideas": [
+    "Define follow-up for relevant incoming messages",
+    "Plan updates from important conversations",
+    "Specify how messages could support coordination"
   ],
-  "cues": [
-    "message from",
-    "text from",
-    "when dad texts",
-    "when a text",
-    "messages about",
-    "texts about",
-    "texts me",
-    "when someone texts",
-    "whenever someone texts",
-    "messages from",
-    "text me when",
-    "new message from",
-    "whenever he texts",
-    "whenever she texts",
-    "when she texts",
-    "when he texts",
-    "let me know when",
-    "notify me when",
-    "texts from"
-  ],
-  "read_type": false,
-  "cooldown_messages": 30,
-  "tool_prefixes": [],
-  "title_template": "Follow up with {name}",
-  "reason_template": "{name} could watch for a matching text and help with {primary}."
+  "prompt_if_selected": "Read the request and any user-provided conversation context before writing. Ask for missing conversation scope, trigger conditions, intended action or exclusions. Prefer a few well-named rules. Write a clear specification for the user to confirm. Require showing the exact message and recipient and obtaining confirmation before any future sending. This capability is planned: never claim monitoring or a trigger is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
 }

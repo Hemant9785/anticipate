@@ -27,7 +27,7 @@ from harness.suggest.service import SuggestService
 BASE=Path(__file__).resolve().parent
 DATA=BASE/"data"; DATA.mkdir(exist_ok=True)
 SETTINGS_PATH=DATA/"settings.json"
-DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True}
+DEFAULT={"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True,"suggest_topic_returns":2,"suggest_top_k":4,"suggest_recent_messages":6,"suggest_cooldown_messages":10,"suggest_pattern_max_chars":1000,"suggest_user_msg_max_chars":240,"suggest_agent_prompt_max_chars":4000}
 
 def load_settings():
     try:return {**DEFAULT,**json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))}
@@ -53,9 +53,19 @@ last_activity=phone_clock.now()
 suggest=None
 logger=logging.getLogger(__name__)
 
+def _suggest_context(topic):
+    memory=pipeline.memory
+    if memory is None:return {}
+    conversation=memory.get_conversation(topic)
+    messages=list(conversation.messages) if conversation else []
+    if getattr(memory,"current_topic",None)==topic:
+        messages.extend(getattr(memory,"current_messages",[]))
+    return {"user_profile":memory.get_user_profile().to_prompt_text(),
+            "recent":[m.content for m in messages if m.role=="user"]}
+
 def get_suggest_service():
     global suggest
-    if suggest is None:suggest=SuggestService(store,load_settings,llm=llm)
+    if suggest is None:suggest=SuggestService(store,load_settings,llm=llm,get_context=_suggest_context)
     return suggest
 
 def track_activity():
@@ -109,6 +119,10 @@ def ollama_status():
 @app.put("/api/settings")
 def put_settings(data:dict):
     if "suggest_enabled" in data and type(data["suggest_enabled"]) is not bool:raise HTTPException(400,"suggest_enabled must be a boolean")
+    for key in ("suggest_topic_returns","suggest_top_k","suggest_recent_messages","suggest_cooldown_messages","suggest_pattern_max_chars","suggest_user_msg_max_chars","suggest_agent_prompt_max_chars"):
+        minimum=0 if key=="suggest_cooldown_messages" else 1
+        if key in data and (type(data[key]) is not int or data[key]<minimum or (key=="suggest_top_k" and data[key]>10)):
+            raise HTTPException(400,key+" must be an integer in range")
     if "temperature" in data and not 0<=float(data["temperature"])<=2:raise HTTPException(400,"temperature must be between 0 and 2")
     if "num_ctx" in data and int(data["num_ctx"])<512:raise HTTPException(400,"num_ctx must be at least 512")
     for key in ("push_threshold","queue_threshold","evaluator_threshold"):
@@ -223,6 +237,11 @@ def history(session_id):
     with store._conn() as c:row=c.execute("SELECT data FROM sessions WHERE id=?",(session_id,)).fetchone()
     return {"ok":True,"messages":json.loads(row[0]) if row else []}
 
+@app.post("/api/suggestions/{id}/accept")
+def suggestion_accept(id:str,data:dict=None):
+    try:return get_suggest_service().accept(id,(data or {}).get("suggestion"))
+    except ValueError as e:raise HTTPException(400,str(e))
+
 @app.post("/api/suggestions/{id}/feedback")
 def suggestion_feedback(id:str,data:dict):
     try:get_suggest_service().feedback(id,data.get("value"),data.get("suggestion"))
@@ -240,7 +259,7 @@ def suggestion_unmute(key:str):
 @app.get("/api/suggestions/log")
 def suggestions_log():return {"ok":True,**get_suggest_service().log()}
 
-async def _run_chat_pipeline(query,session_id,emit,request_confirmation):
+async def _run_chat_pipeline(query,session_id,emit,request_confirmation,on_topic=None):
     # Pipeline stages use synchronous LLM clients. Keep them off the server loop
     # so suggestions, SSE and confirmation requests progress during generation.
     loop=asyncio.get_running_loop()
@@ -248,7 +267,10 @@ async def _run_chat_pipeline(query,session_id,emit,request_confirmation):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(emit(event),loop))
     async def confirm(card):
         return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(request_confirmation(card),loop))
-    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm)))
+    async def topic_hook(topic_result,query):
+        if on_topic:
+            return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(on_topic(topic_result,query),loop))
+    return await asyncio.to_thread(lambda:asyncio.run(pipeline.run(query,session_id,publish,confirm,on_topic=topic_hook)))
 
 async def _settle_suggestion(task):
     if task is None:return
@@ -280,9 +302,13 @@ async def chat(data:dict):
         try:
             try:
                 service=get_suggest_service()
-                suggestion_task=asyncio.create_task(service.on_user_message(query,turn_id,emit))
             except Exception:logger.exception("Could not start suggestion sidecar")
-            result=await _run_chat_pipeline(query,session_id,emit,request_confirmation)
+            async def on_topic(topic_result,query):
+                nonlocal suggestion_task
+                if service is not None:
+                    suggestion_task=asyncio.create_task(service.on_topic(topic_result,query,turn_id,emit,
+                        getattr(pipeline.memory,"current_topic",None)))
+            result=await _run_chat_pipeline(query,session_id,emit,request_confirmation,on_topic)
             await _settle_suggestion(suggestion_task)
             if service is not None:
                 try:await service.on_turn_finished(turn_id,result.get("tools_used",[]),emit)

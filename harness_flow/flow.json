@@ -74,7 +74,7 @@
       "id": "suggest",
       "label": "Capability sidecar",
       "color": "#0891b2",
-      "desc": "Parallel embedding-only fast path and background cleanup."
+      "desc": "Topic return counter, catalog retrieval, one LLM judge, optional chip and reviewed Accept."
     },
     {
       "id": "controls",
@@ -149,7 +149,7 @@
         "chat",
         "suggest"
       ],
-      "summary": "Starts chat and the independent suggestion task.",
+      "summary": "Starts chat; TopicMonitor launches the independent suggestion task.",
       "details": "Checks Ollama availability, acquires chat priority, then runs synchronous chat in a thread so suggestions and confirmation can progress. SSE sends stage events and a final answer; model generation itself uses stream=false.",
       "origin": "new",
       "uses_llm": false,
@@ -801,7 +801,7 @@
         "idle"
       ],
       "summary": "Defines fifteen executable tools and mock app rules.",
-      "details": "Calendar, messages, notes, alarms and reminders operate on SQLite; web search is separate. Cron and email/message triggers are suggestion-only catalog names without executable registry entries.",
+      "details": "Calendar, messages, notes, alarms and reminders operate on SQLite; web search is separate. Scheduled tasks and email/message triggers are suggestion-only catalog names without executable registry entries.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -4111,968 +4111,6 @@
       }
     },
     {
-      "id": "suggest_embed",
-      "label": "Suggestion embedding index",
-      "lane": "suggest",
-      "order": 0,
-      "flows": [
-        "suggest"
-      ],
-      "summary": "Embeds one query independently of generative chat.",
-      "details": "Startup warm and lazy first query share an index lock. Catalog/neutral examples embed as documents and cache in JSON; one query embedding is reused for matching and clustering.",
-      "origin": "new",
-      "uses_llm": false,
-      "llm_calls": "0",
-      "runs": "background / on demand",
-      "prompts": [],
-      "rules": [
-        {
-          "title": "Index hash, cache validation and atomic write",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "func": "CapabilityMatcher.build_index",
-            "lines": "auto"
-          },
-          "explains": "Sorts examples by ID, hashes catalog plus neutral, validates version/count/finite equal dimensions, atomically replaces cache.",
-          "limits": [
-            "Cache key excludes model/endpoint; changing embedding model can leave stale vectors."
-          ]
-        },
-        {
-          "title": "Embedding prefixes, endpoint and timeout",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/embed.py",
-            "func": "make_embed_fn",
-            "lines": "auto"
-          },
-          "explains": "Uses live /api/embed with search_query: or search_document: prefix and sixty-second timeout.",
-          "limits": [
-            "Failures log and suppress chips; no generative call."
-          ]
-        },
-        {
-          "title": "Finite vector shape validation",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "func": "_valid_vectors",
-            "lines": "auto"
-          },
-          "explains": "Requires matching list count, nonempty equal dimensions and finite numeric values.",
-          "limits": [
-            "Validity does not establish semantic quality."
-          ]
-        },
-        {
-          "title": "Neutral conversation anchors",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/neutral.json"
-          },
-          "explains": "Twenty-five fixed English anchors suppress uncued matches when neutral wins.",
-          "limits": [
-            "Cannot represent all chit-chat."
-          ]
-        }
-      ],
-      "reads": [
-        "catalog_store",
-        "suggest_index",
-        "settings_store"
-      ],
-      "writes": [
-        "suggest_index"
-      ],
-      "source": [
-        {
-          "file": "harness/suggest/matcher.py",
-          "symbol": "CapabilityMatcher.build_index"
-        }
-      ],
-      "limits": [],
-      "settings": [
-        "suggest_enabled",
-        "embedding_model",
-        "endpoint"
-      ],
-      "io": {
-        "input": {
-          "example": {
-            "model": "nomic-embed-text",
-            "input": [
-              "search_query: What's the Tesla stock price today?"
-            ]
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "embeddings": [
-              [
-                1,
-                0
-              ]
-            ]
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
-      "id": "suggest_match",
-      "label": "Capability matcher + catalog",
-      "lane": "suggest",
-      "order": 1,
-      "flows": [
-        "suggest"
-      ],
-      "summary": "Ranks cues/examples and suppresses direct use before selecting one chip.",
-      "details": "No generation or tools in this path. Triggers stand alone, Cron pairs with a primary, and web_search is never suggested alone.",
-      "origin": "new",
-      "uses_llm": false,
-      "llm_calls": "0",
-      "runs": "background / on demand",
-      "prompts": [],
-      "rules": [
-        {
-          "title": "Matcher DEFAULTS",
-          "kind": "constant",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "DEFAULTS",
-            "as": "constants"
-          },
-          "explains": "Nearest 15, top four, min_sim 0.55, margin 0.02, cue +0.05 max +0.10, show threshold 0.50.",
-          "limits": [
-            "Fixed empirical thresholds, not probabilities."
-          ]
-        },
-        {
-          "title": "Matcher _WRITE",
-          "kind": "regex",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "_WRITE",
-            "as": "regex"
-          },
-          "explains": "Anchored request/action verb vocabulary with optional polite/modal forms.",
-          "limits": [
-            "English whole-message classification can miss requests or affect mixed clauses."
-          ]
-        },
-        {
-          "title": "Matcher _ASK",
-          "kind": "regex",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "_ASK",
-            "as": "regex"
-          },
-          "explains": "Question/lookup prefixes mark direct use of own tools.",
-          "limits": [
-            "Shallow English syntax."
-          ]
-        },
-        {
-          "title": "Matcher _WATCH",
-          "kind": "regex",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "_WATCH",
-            "as": "regex"
-          },
-          "explains": "Monitoring/notify phrases gate trigger suggestions.",
-          "limits": [
-            "Ambiguous words can have other meanings."
-          ]
-        },
-        {
-          "title": "Matcher _SUBJECT",
-          "kind": "regex",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "_SUBJECT",
-            "as": "regex"
-          },
-          "explains": "From/about/subject/sender/topic/mentioning and when someone texts/emails/messages patterns.",
-          "limits": [
-            "Not full semantic parsing."
-          ]
-        },
-        {
-          "title": "Connector trigger IDs",
-          "kind": "constant",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "name": "TRIGGERS",
-            "as": "constants"
-          },
-          "explains": "email_trigger/message_trigger stand alone; Cron complements a primary.",
-          "limits": [
-            "Catalog names do not become registry tools."
-          ]
-        },
-        {
-          "title": "Cue phrase boundaries",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "func": "_phrase_in",
-            "lines": "auto"
-          },
-          "explains": "Matches escaped literal phrases with word boundaries.",
-          "limits": [
-            "No stemming outside embeddings."
-          ]
-        },
-        {
-          "title": "Ranking, direct use, neutral, margin and selection",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/matcher.py",
-            "func": "CapabilityMatcher.match",
-            "lines": "auto"
-          },
-          "explains": "Max-pools examples, adds capped cues, keeps explicit connectors, suppresses engaged tool requests, discounts familiarity, applies primary margin and chooses trigger/Cron pair/best suggest_alone primary.",
-          "limits": [
-            "Repeat override uses pre-suppression top_primary/is_read, so repeated direct reads can intentionally receive Cron."
-          ]
-        },
-        {
-          "title": "Catalog validation",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/catalog.py",
-            "func": "_validate",
-            "lines": "auto"
-          },
-          "explains": "Checks identifiers, kind/role, 5-10 examples, lowercase cues, read flag, cooldown, prefix relationship and supported title/reason placeholders.",
-          "limits": [
-            "cue_patterns and pair-template placeholders are not fully validated here."
-          ]
-        },
-        {
-          "title": "Longest tool-prefix mapping",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/catalog.py",
-            "func": "capability_for_tool",
-            "lines": "auto"
-          },
-          "explains": "Successful tool names map using longest matching prefix of tool catalog entries.",
-          "limits": [
-            "Suggest-only entries cannot execute."
-          ]
-        },
-        {
-          "title": "Pair title/reason overrides",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/catalog.py",
-            "func": "combo_texts",
-            "lines": "auto"
-          },
-          "explains": "Primary pair templates override connector copy; context supplies names/descriptions.",
-          "limits": [
-            "These templates are deterministic UI copy, not prompts."
-          ]
-        },
-        {
-          "title": "Catalog alarm examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/alarm.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog calendar examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/calendar.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog collage examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/collage.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog cron examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/cron.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog email_trigger examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/email_trigger.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog health_analyzer examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/health_analyzer.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog messages examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/messages.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog message_trigger examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/message_trigger.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog notes examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/notes.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog photo_organizer examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/photo_organizer.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog reminders examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/reminders.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        },
-        {
-          "title": "Catalog web_search examples, cues and templates",
-          "kind": "classification-table",
-          "ref": {
-            "file": "harness/suggest/catalog/web_search.json"
-          },
-          "explains": "Verbatim examples, cues/cue_patterns, read_type, kind/role, cooldown, prefixes and templates, including any suggest_alone and pair overrides.",
-          "limits": [
-            "Heuristic matching; suggest_only entries have no executable tools."
-          ]
-        }
-      ],
-      "reads": [
-        "catalog_store",
-        "suggest_index",
-        "suggest_tables"
-      ],
-      "writes": [],
-      "source": [
-        {
-          "file": "harness/suggest/matcher.py",
-          "symbol": "CapabilityMatcher.match"
-        }
-      ],
-      "limits": [],
-      "settings": [],
-      "io": {
-        "input": {
-          "example": {
-            "message": "What's the Tesla stock price today?",
-            "vector": [
-              1,
-              0
-            ]
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "vector": [
-              1,
-              0
-            ],
-            "ranked": [
-              {
-                "id": "web_search",
-                "score": 0.9,
-                "cue_hits": [
-                  "stock price"
-                ]
-              }
-            ],
-            "direct_use": [
-              "web_search"
-            ],
-            "suggestions": [],
-            "top_primary": "web_search",
-            "is_read": true
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
-      "id": "suggest_state",
-      "label": "Repeats, cooldown + feedback",
-      "lane": "suggest",
-      "order": 2,
-      "flows": [
-        "suggest"
-      ],
-      "summary": "Clusters similar reads and gates chips with feedback and familiarity.",
-      "details": "Second similar read can propose Cron first. Successful tool uses discount ordinary matches; dislikes live only in suggestion tables and require manual unmute.",
-      "origin": "new",
-      "uses_llm": false,
-      "llm_calls": "0",
-      "runs": "background / on demand",
-      "prompts": [],
-      "rules": [
-        {
-          "title": "State DEFAULTS and cleanup thresholds",
-          "kind": "constant",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "name": "DEFAULTS",
-            "as": "constants"
-          },
-          "explains": "Repeat similarity .80/count two, max twenty clusters; cleanup pair .70/every ten messages/or fifteen clusters; default cooldown ten, familiarity eight uses/seven days.",
-          "limits": [
-            "Service overrides cooldown with catalog tool=20 and suggest-only=30."
-          ]
-        },
-        {
-          "title": "Read-only repeats, centroid and cluster eviction",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.observe",
-            "lines": "auto"
-          },
-          "explains": "Same capability/read flag/dimension match at >=.80; weighted centroid; evict lowest count then oldest; read fires at count two and resets count zero.",
-          "limits": [
-            "No minimum elapsed time; writes never fire."
-          ]
-        },
-        {
-          "title": "Latest three distinct examples",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "_examples",
-            "lines": "auto"
-          },
-          "explains": "Deduplicates nonempty examples, keeps last three.",
-          "limits": [
-            "Service labels use only first eighty query characters."
-          ]
-        },
-        {
-          "title": "Seven-day familiarity curve",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.familiarity",
-            "lines": "auto"
-          },
-          "explains": "Uses min(1, recent successful uses/8) in last seven mock days.",
-          "limits": [
-            "Repeat suggestions bypass this ordinary-match discount."
-          ]
-        },
-        {
-          "title": "Usage retention",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.record_usage",
-            "lines": "auto"
-          },
-          "explains": "Prunes uses older than seven days when recording new use.",
-          "limits": [
-            "Old rows can remain until another usage write."
-          ]
-        },
-        {
-          "title": "Combination cooldown and likes",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.note_shown",
-            "lines": "auto"
-          },
-          "explains": "Canonical key, maximum member cooldown unless overridden, liked cooldown halved with ceil, log saved.",
-          "limits": [
-            "Cooldown advances by enabled messages, not time."
-          ]
-        },
-        {
-          "title": "Feedback mute and half cooldown",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.record_feedback",
-            "lines": "auto"
-          },
-          "explains": "Only like/dislike; dislike stamps mute, like flags liked and halves remaining cooldown.",
-          "limits": [
-            "Like does not unmute."
-          ]
-        },
-        {
-          "title": "Message tick",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.tick",
-            "lines": "auto"
-          },
-          "explains": "Decrements positive cooldown once and increments message count on enabled message.",
-          "limits": [
-            "Disabled sidecar does not tick."
-          ]
-        },
-        {
-          "title": "Mute gate and manual unmute",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.allowed",
-            "lines": "auto"
-          },
-          "explains": "Unmuted and remaining<=0 permits display; unmute route clears mute timestamp.",
-          "limits": [
-            "Unmute leaves remaining cooldown; one muted combination does not mute every capability pair."
-          ]
-        }
-      ],
-      "reads": [
-        "suggest_tables"
-      ],
-      "writes": [
-        "suggest_tables"
-      ],
-      "source": [
-        {
-          "file": "harness/suggest/state.py",
-          "symbol": "SuggestState"
-        }
-      ],
-      "limits": [],
-      "settings": [],
-      "io": {
-        "input": {
-          "example": {
-            "vector": [
-              0.99,
-              0.01
-            ],
-            "capability_id": "web_search",
-            "is_read": true,
-            "label": "Tesla stock price update"
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "cluster_id": "cluster1",
-            "capability_id": "web_search",
-            "count": 2
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
-      "id": "suggest_service",
-      "label": "Parallel suggestion fast path",
-      "lane": "suggest",
-      "order": 3,
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "summary": "Streams a repeat-or-match chip while chat is working.",
-      "details": "Ticks, embeds once, matches, clusters and picks one. On finish records successful tool uses, withdraws overlapping chips and schedules cleanup in background.",
-      "origin": "new",
-      "uses_llm": false,
-      "llm_calls": "0",
-      "runs": "background / on demand",
-      "prompts": [],
-      "rules": [
-        {
-          "title": "One chip, repeat priority and fixed .9 confidence",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService.on_user_message",
-            "lines": "auto"
-          },
-          "explains": "Enabled flag gate, one query embedding, state observation; permitted Cron+read repeat gets confidence .9 before highest ordinary match.",
-          "limits": [
-            "Fixed confidence; blocked repeat can fall back to another ordinary match."
-          ]
-        },
-        {
-          "title": "Successful-use withdrawal and cleanup scheduling",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService.on_turn_finished",
-            "lines": "auto"
-          },
-          "explains": "Only tools_used capabilities record usage; overlap withdraws shown chip; cleanup task held strongly.",
-          "limits": [
-            "Duplicate successful tool entries can count multiple uses."
-          ]
-        },
-        {
-          "title": "Reset generation invalidation",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService.clear",
-            "lines": "auto"
-          },
-          "explains": "Increments generation, forgets shown chips and waits out running cleanup before state clear.",
-          "limits": [
-            "Worker embedding HTTP can finish, but stale result is ignored."
-          ]
-        },
-        {
-          "title": "Feedback validation",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService.feedback",
-            "lines": "auto"
-          },
-          "explains": "Uses saved or supplied suggestion, requires same ID and known combination capability IDs.",
-          "limits": [
-            "No memory write for dislikes."
-          ]
-        },
-        {
-          "title": "Cleanup coordinator and generation guard",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/service.py",
-            "func": "SuggestService._cleanup",
-            "lines": "auto"
-          },
-          "explains": "Runs only through coordinator idle_stage and matching generation.",
-          "limits": [
-            "Chat-busy cleanup is skipped, not automatically retried."
-          ]
-        }
-      ],
-      "reads": [
-        "settings_store",
-        "suggest_tables"
-      ],
-      "writes": [
-        "suggest_tables"
-      ],
-      "source": [
-        {
-          "file": "harness/suggest/service.py",
-          "symbol": "SuggestService.on_user_message"
-        }
-      ],
-      "limits": [],
-      "settings": [
-        "suggest_enabled"
-      ],
-      "io": {
-        "input": {
-          "example": {
-            "turn_id": "turn1",
-            "tools_used": [
-              "web_search"
-            ]
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "id": "usage1",
-            "capability_id": "web_search",
-            "created_at": "2026-12-09T12:00:00+05:30"
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
-      "id": "suggest_chip",
-      "label": "Suggestion chip UI",
-      "lane": "suggest",
-      "order": 4,
-      "flows": [
-        "suggest"
-      ],
-      "summary": "Shows one dismissible chip with Like/Dislike and manual unmute.",
-      "details": "No execute button exists. Current-session events display chips; new send/session, matching withdrawal and agent-state reset clear them.",
-      "origin": "new",
-      "uses_llm": false,
-      "llm_calls": "0",
-      "runs": "background / on demand",
-      "prompts": [],
-      "rules": [
-        {
-          "title": "Single escaped chip, no execution",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/ui/app.js",
-            "start": "function showSuggestion(",
-            "end": "async function suggestionRequest("
-          },
-          "explains": "Validates ID/title, clears prior chip, escapes content and displays Close/Like/Dislike.",
-          "limits": [
-            "Describes capabilities but configures no automation."
-          ]
-        },
-        {
-          "title": "Chip placement thresholds",
-          "kind": "threshold",
-          "ref": {
-            "file": "harness/ui/app.js",
-            "start": "function positionSuggestion(",
-            "end": "function clearSuggestion("
-          },
-          "explains": "Max width 360px, 12/18px margins, avoid composer/toasts, obscure with <80px space.",
-          "limits": [
-            "Very cramped layouts hide it."
-          ]
-        },
-        {
-          "title": "Feedback timeout and thanks duration",
-          "kind": "threshold",
-          "ref": {
-            "file": "harness/ui/app.js",
-            "start": "async function suggestionRequest(",
-            "end": "$('#capability-suggestion')?.addEventListener('click'"
-          },
-          "explains": "Ten-second API timeout; disables duplicate feedback and clears thanks after 2200ms.",
-          "limits": [
-            "Failure permits retry."
-          ]
-        },
-        {
-          "title": "Session guard and SSE chip clearing",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/ui/app.js",
-            "start": "async function sendChat(",
-            "end": "function renderConfirmation("
-          },
-          "explains": "New send clears chip; stale-session events suppressed; withdrawal ID must match.",
-          "limits": [
-            "Only one chat send while busy."
-          ]
-        },
-        {
-          "title": "Close/Escape and viewport handlers",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/ui/app.js",
-            "start": "$('#capability-suggestion')?.addEventListener('click'",
-            "end": "window.__demoSuggestion ="
-          },
-          "explains": "Close/Escape dismiss locally; scrolling, resizing and viewport changes reposition.",
-          "limits": [
-            "Closing is not persisted dislike."
-          ]
-        }
-      ],
-      "reads": [
-        "suggest_tables"
-      ],
-      "writes": [
-        "suggest_tables"
-      ],
-      "source": [
-        {
-          "file": "harness/ui/app.js",
-          "symbol": "showSuggestion / sendChat"
-        }
-      ],
-      "limits": [],
-      "settings": [],
-      "io": {
-        "input": {
-          "example": {
-            "value": "dislike",
-            "suggestion": {
-              "id": "suggestion1",
-              "key": "cron+web_search",
-              "capabilities": [
-                "cron",
-                "web_search"
-              ],
-              "title": "Automate your daily lookup",
-              "reason": "You look this up often. Cron could run the Web search for you on a schedule and bring you the result.",
-              "confidence": 0.9,
-              "source": "repeat",
-              "turn_id": "turn2",
-              "created_at": "2026-12-09T12:02:00+05:30"
-            }
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "ok": true
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
-      "id": "suggest_cleanup",
-      "label": "Background cluster cleanup",
-      "lane": "suggest",
-      "order": 5,
-      "flows": [
-        "suggest"
-      ],
-      "summary": "Uses an LLM only to merge existing intent clusters.",
-      "details": "Runs after completion through idle_stage. Compatible pair similarity and due thresholds control calls; cleanup never emits chips.",
-      "origin": "new",
-      "uses_llm": true,
-      "llm_calls": "0 if not due; 1 chat_json per compatible pair, plus possible repair",
-      "runs": "background / on demand",
-      "prompts": [
-        {
-          "title": "CLEANUP_SYSTEM",
-          "role": "system",
-          "ref": {
-            "file": "harness/suggest/cluster_prompts.py",
-            "name": "CLEANUP_SYSTEM"
-          },
-          "variables": [],
-          "note": ""
-        },
-        {
-          "title": "CLEANUP_USER",
-          "role": "user",
-          "ref": {
-            "file": "harness/suggest/cluster_prompts.py",
-            "name": "CLEANUP_USER"
-          },
-          "variables": [
-            {
-              "name": "first",
-              "from": "First cluster JSON: label/examples/capability_id/is_read only"
-            },
-            {
-              "name": "second",
-              "from": "Second cluster JSON: label/examples/capability_id/is_read only"
-            }
-          ],
-          "note": ""
-        }
-      ],
-      "rules": [
-        {
-          "title": "Cleanup due/pair gates, JSON checks and races",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/suggest/state.py",
-            "func": "SuggestState.maybe_cleanup",
-            "lines": "auto"
-          },
-          "explains": "Due at >=15 clusters OR >=10 messages; same cap/read/dimension and cosine>=.70 pairs; requires bool same/string label, checks unchanged rows before/after calls, merges weighted centroids/counts.",
-          "limits": [
-            "Potentially several calls outside idle-cycle budget. No per-pair preemption boundary here."
-          ]
-        }
-      ],
-      "reads": [
-        "suggest_tables"
-      ],
-      "writes": [
-        "suggest_tables"
-      ],
-      "source": [
-        {
-          "file": "harness/suggest/state.py",
-          "symbol": "SuggestState.maybe_cleanup"
-        }
-      ],
-      "limits": [],
-      "settings": [],
-      "io": {
-        "input": {
-          "example": {
-            "force": false
-          },
-          "explain": "Offline example from cron_suggestion."
-        },
-        "output": {
-          "example": {
-            "checked": 0,
-            "merged": 0,
-            "errors": 0,
-            "skipped": true,
-            "reason": "not_due"
-          },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
-        }
-      }
-    },
-    {
       "id": "settings",
       "label": "Live settings",
       "lane": "control",
@@ -5081,7 +4119,7 @@
         "controls"
       ],
       "summary": "Loads and saves live model, approval, idle and suggestion settings.",
-      "details": "Persisted keys override server.DEFAULT. Per-request Ollama options read current settings; updates do not rebuild memory collections or invalidate suggestion vectors.",
+      "details": "Persisted keys override server.DEFAULT. Suggestion retrieval rebuilds its index when embedding_model changes; cache keys also include catalog content.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
@@ -5109,7 +4147,7 @@
             "func": "put_settings",
             "lines": "auto"
           },
-          "explains": "suggest_enabled bool, temperature 0..2, context>=512, thresholds 0..100, positive idle delay and positive integer budgets.",
+          "explains": "suggest_enabled must be bool; suggest_topic_returns integer >=1 and suggest_top_k integer 1-10 (bool rejected); other budgets and limits are source validated.",
           "limits": [
             "Unknown keys persist and other boolean flags are not rigorously checked."
           ]
@@ -5124,7 +4162,7 @@
           },
           "explains": "Merges request keys into current settings and saves JSON.",
           "limits": [
-            "No cache invalidation on embedding model change."
+            "Memory collection migration is separate from suggestion index rebuild."
           ]
         },
         {
@@ -5135,9 +4173,9 @@
             "start": "async function renderSettings(",
             "end": "/* ================= 8. chat ================= */"
           },
-          "explains": "Form exposes endpoint/model/embedder/temp/context/auto-approve; idle fields separately; model selection prefers current then gemma4:e4b.",
+          "explains": "Form exposes model settings, suggestion enable checkbox, topic return threshold and top-k. Muted combinations have Undo. Numeric fields convert with Number and reject out-of-range/noninteger values.",
           "limits": [
-            "No UI controls for suggest_enabled or the two idle budgets."
+            "Other suggestion budgets and length caps are configurable through the API."
           ]
         }
       ],
@@ -5462,7 +4500,7 @@
             "name": "AGENT_STATE_TABLES",
             "as": "constants"
           },
-          "explains": "Lists five idle/loop/proposal and all six suggest tables.",
+          "explains": "Lists idle/loop/proposal tables plus current suggestion topic, feedback, keys, log and meta tables.",
           "limits": [
             "Server clears notifications/fired IDs separately."
           ]
@@ -5742,6 +4780,1280 @@
           "explain": "Representative data at this boundary; prose/IDs are illustrative."
         }
       }
+    },
+    {
+      "id": "suggest_topics",
+      "label": "Topic return counter",
+      "lane": "suggest",
+      "order": 0,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "New topics start at zero; only returns increment.",
+      "details": "TopicMonitor runs first, then the pipeline invokes on_topic before Gate. Returning names resolve to the stored name with highest cosine similarity, with no threshold because TopicMonitor already decided this is a return.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Observe and resolve topic names",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/topics.py",
+            "func": "TopicCounter.observe",
+            "lines": "auto"
+          },
+          "explains": "New topic count is 0. Same-topic messages do not count as returns. Resolve a returning name by best name-embedding similarity, then increment.",
+          "limits": [
+            "Incorrect TopicMonitor decisions or embedding matches can count the wrong topic."
+          ]
+        },
+        {
+          "title": "Threshold, reset and prepare inputs",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService.on_topic",
+            "lines": "auto"
+          },
+          "explains": "When enabled, tick cooldowns and observe. A returning count >= suggest_topic_returns triggers and resets that count to 0 BEFORE retrieval and judging. Otherwise no judge call.",
+          "limits": [
+            "A reset occurs even if retrieval fails, the judge declines, or cooldown later suppresses the chip."
+          ]
+        },
+        {
+          "title": "Pipeline hook",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/pipeline.py",
+            "func": "AgentPipeline.run",
+            "lines": "auto"
+          },
+          "explains": "Invoke optional on_topic after TopicMonitor and before Gate; hook exceptions are isolated.",
+          "limits": [
+            "TopicMonitor is an LLM and can misclassify."
+          ]
+        },
+        {
+          "title": "Server task and SSE wiring",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "chat",
+            "lines": "auto"
+          },
+          "explains": "Create the sidecar task from on_topic while normal chat continues. Settle it at turn end.",
+          "limits": [
+            "Task scheduling does not guarantee a chip before the reply finishes."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "new_topic": "Tesla stock"
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "topic": "Tesla stock",
+            "count": 0,
+            "returning": false
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "suggest_tables",
+        "settings_store"
+      ],
+      "writes": [
+        "suggest_tables"
+      ],
+      "source": [
+        {
+          "file": "harness/suggest/topics.py",
+          "symbol": "TopicCounter.observe"
+        },
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService.on_topic"
+        },
+        {
+          "file": "harness/agent/pipeline.py",
+          "symbol": "AgentPipeline.run"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "chat"
+        }
+      ],
+      "limits": [
+        "Same-topic consecutive messages do not increase returns."
+      ]
+    },
+    {
+      "id": "suggest_catalog",
+      "label": "Capability skill catalog",
+      "lane": "suggest",
+      "order": 1,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Eleven declarative skills define retrieval cards and accepted instructions.",
+      "details": "Available: calendar_manager, notes_keeper, web_researcher, reminders_alarms, messages_assistant. Planned: scheduled_tasks (always_include), email_trigger, message_trigger, photo_organizer, collage_maker, health_analyzer. Only selected skill text reaches the chat assistant after review and Send.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Catalog schema validation",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "lint_catalog",
+            "lines": "auto"
+          },
+          "explains": "Unique IDs; registered tools; available needs tools and planned has none; descriptions 40-320 chars, 3-5 ideas of 10-140 chars, skill text 60-900 chars; optional always_include bool.",
+          "limits": [
+            "Lint checks structure and registered tools, not skill quality."
+          ]
+        },
+        {
+          "title": "calendar_manager",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/calendar_manager.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "collage_maker",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/collage_maker.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "email_trigger",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/email_trigger.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "health_analyzer",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/health_analyzer.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "message_trigger",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/message_trigger.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "messages_assistant",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/messages_assistant.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "notes_keeper",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/notes_keeper.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "photo_organizer",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/photo_organizer.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "reminders_alarms",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/reminders_alarms.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "scheduled_tasks",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/scheduled_tasks.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        },
+        {
+          "title": "web_researcher",
+          "kind": "constant",
+          "ref": {
+            "file": "harness/suggest/catalog/web_researcher.json"
+          },
+          "explains": "Verbatim catalog entry: status, tools, retrieval description, ideas and prompt_if_selected skill.",
+          "limits": [
+            "Planned skills describe a handoff and cannot execute."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "catalog": "harness/suggest/catalog/*.json"
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "entries": 11
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "catalog_store"
+      ],
+      "writes": [],
+      "source": [
+        {
+          "file": "harness/suggest/catalog.py",
+          "symbol": "lint_catalog"
+        },
+        {
+          "file": "harness/suggest/catalog/calendar_manager.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/collage_maker.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/email_trigger.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/health_analyzer.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/message_trigger.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/messages_assistant.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/notes_keeper.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/photo_organizer.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/reminders_alarms.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/scheduled_tasks.json",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/suggest/catalog/web_researcher.json",
+          "symbol": "catalog entry"
+        }
+      ],
+      "limits": [
+        "Planned capabilities cannot execute."
+      ]
+    },
+    {
+      "id": "suggest_retrieval",
+      "label": "Top-k + always_include",
+      "lane": "suggest",
+      "order": 2,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Rank capability vectors and append every always_include entry.",
+      "details": "Embed current user_query plus newline plus resolved topic. Rank cosine similarity against name + short_desc + ideas. Default suggest_top_k is 4; always_include can make the result longer.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Model-specific cache",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/retrieval.py",
+            "func": "CapabilityIndex.__init__",
+            "lines": "auto"
+          },
+          "explains": "The cache key includes catalog_hash and model_name.",
+          "limits": [
+            "Changing catalog content or embedding model invalidates the disk cache."
+          ]
+        },
+        {
+          "title": "Cache load and vector validation",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/retrieval.py",
+            "func": "CapabilityIndex.build_index",
+            "lines": "auto"
+          },
+          "explains": "Reuse only matching keys and valid finite, nonzero, same-dimension vectors; otherwise embed catalog and save cache.",
+          "limits": [
+            "Disk write failure is ignored; embedding failure is isolated by the service."
+          ]
+        },
+        {
+          "title": "Top-k union always_include",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/retrieval.py",
+            "func": "CapabilityIndex.top",
+            "lines": "auto"
+          },
+          "explains": "Cosine-rank top k then append always_include entries without duplicates.",
+          "limits": [
+            "Retrieval is similarity ranking, not a semantic guarantee."
+          ]
+        },
+        {
+          "title": "Embedding text",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "retrieval_text",
+            "lines": "auto"
+          },
+          "explains": "Join name, short_desc and ideas with newlines.",
+          "limits": [
+            "Skill instructions are not part of retrieval text."
+          ]
+        },
+        {
+          "title": "Embedding adapter",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/embed.py",
+            "func": "make_embed_fn",
+            "lines": "auto"
+          },
+          "explains": "Read current endpoint and embedding_model; POST /api/embed with search_query: or search_document: prefixes, timeout 60 seconds; reject incomplete results.",
+          "limits": [
+            "A blocking HTTP request may outlive task cancellation."
+          ]
+        },
+        {
+          "title": "Cosine ranking",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/embed.py",
+            "func": "cosine",
+            "lines": "auto"
+          },
+          "explains": "Compute dot product divided by vector norms; reject mismatched dimensions and return zero for zero denominator.",
+          "limits": [
+            "Name similarity has no relevance threshold for resolving returns."
+          ]
+        },
+        {
+          "title": "Finite vector contract",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/retrieval.py",
+            "func": "valid_vectors",
+            "lines": "auto"
+          },
+          "explains": "Require expected count of nonempty finite numeric nonzero vectors with one shared dimension.",
+          "limits": [
+            "Does not establish that cached vectors came from a correct provider."
+          ]
+        },
+        {
+          "title": "Catalog content hash",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "catalog_hash",
+            "lines": "auto"
+          },
+          "explains": "SHA-256 of canonical JSON: entries sorted by ID, object keys sorted, UTF-8 and compact separators.",
+          "limits": [
+            "Index instance holds its loaded catalog; changing files requires reloading the catalog."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "query_text": "What is Tesla share price?\nTesla stock",
+            "k": 4
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "always_included": "scheduled_tasks"
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "catalog_store",
+        "suggest_index",
+        "settings_store"
+      ],
+      "writes": [
+        "suggest_index"
+      ],
+      "source": [
+        {
+          "file": "harness/suggest/retrieval.py",
+          "symbol": "CapabilityIndex.__init__"
+        },
+        {
+          "file": "harness/suggest/retrieval.py",
+          "symbol": "CapabilityIndex.build_index"
+        },
+        {
+          "file": "harness/suggest/retrieval.py",
+          "symbol": "CapabilityIndex.top"
+        },
+        {
+          "file": "harness/suggest/catalog.py",
+          "symbol": "retrieval_text"
+        }
+      ],
+      "limits": []
+    },
+    {
+      "id": "suggest_judge",
+      "label": "Capability suggester judge",
+      "lane": "suggest",
+      "order": 3,
+      "origin": "new",
+      "uses_llm": true,
+      "llm_calls": "1 chat_json (up to 2 model calls on parse retry)",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "One LLM verdict identifies a repeated need or declines.",
+      "details": "CAPABILITY_SUGGESTER is shown verbatim from prompts.py. Judge JSON-serializes input values except capability_cards. Output is structurally validated; no user-text heuristics decide whether a need is worth suggesting.",
+      "prompts": [
+        {
+          "title": "CAPABILITY_SUGGESTER",
+          "role": "user",
+          "ref": {
+            "file": "harness/suggest/prompts.py",
+            "name": "CAPABILITY_SUGGESTER"
+          },
+          "variables": [
+            {
+              "name": "topic",
+              "from": "TopicCounter resolved stored topic name"
+            },
+            {
+              "name": "returns",
+              "from": "Observed return count before reset (default trigger 2)"
+            },
+            {
+              "name": "recent",
+              "from": "server._suggest_context: stored conversation and current topic user messages only; last suggest_recent_messages (default 6)"
+            },
+            {
+              "name": "user_query",
+              "from": "Current user chat message passed through pipeline on_topic"
+            },
+            {
+              "name": "user_profile",
+              "from": "memory.get_user_profile().to_prompt_text() via server._suggest_context, or empty"
+            },
+            {
+              "name": "now",
+              "from": "phone_clock.iso() at preparation"
+            },
+            {
+              "name": "capability_cards",
+              "from": "CapabilityIndex.top results formatted by catalog.capability_card"
+            },
+            {
+              "name": "declined",
+              "from": "Muted combination keys from SuggestService.muted()"
+            }
+          ],
+          "note": "One module constant; all fields except capability_cards are JSON serialized by Judge.run."
+        }
+      ],
+      "rules": [
+        {
+          "title": "Format, call and structural validation",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/judge.py",
+            "func": "Judge.run",
+            "lines": "auto"
+          },
+          "explains": "Require dict and strict bool suggest; bounded string pattern/user_msg/agent_prompt; list of string IDs. If true, IDs are nonempty subset of retrieved cards, strings nonblank, combo not declined. If false, IDs, user_msg and agent_prompt are empty. IDs deduplicate and sort. Exceptions return None.",
+          "limits": [
+            "Structural validity cannot prove relevance, safety or completeness."
+          ]
+        },
+        {
+          "title": "Judge length limits",
+          "kind": "threshold",
+          "ref": {
+            "file": "harness/suggest/judge.py",
+            "name": "DEFAULTS",
+            "as": "constants"
+          },
+          "explains": "Default caps: pattern 1000, user_msg 240, agent_prompt 4000 characters; settings override.",
+          "limits": [
+            "Long output is rejected rather than truncated."
+          ]
+        },
+        {
+          "title": "Context provenance",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "_suggest_context",
+            "lines": "auto"
+          },
+          "explains": "Profile plus earlier user messages from this topic; assistant messages excluded.",
+          "limits": [
+            "Missing memory yields empty context."
+          ]
+        },
+        {
+          "title": "Process-wide model serialization",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/llm.py",
+            "func": "OllamaLLM._chat",
+            "lines": "auto"
+          },
+          "explains": "Every model request takes _process_model_lock; before_call checks cancellation after acquiring the lock.",
+          "limits": [
+            "Judge and chat calls serialize; a running judge can delay a chat model request."
+          ]
+        },
+        {
+          "title": "Live diagnostic probes",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/scripts/smoke_judge.py",
+            "func": "main",
+            "lines": "auto"
+          },
+          "explains": "Manual live probes cover repeated lookups, exploration, different writes and different requests; never run in pytest.",
+          "limits": [
+            "The judge is an LLM and over-suggests on exploration; probes do not guarantee behavior."
+          ]
+        },
+        {
+          "title": "Capability card format",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "capability_card",
+            "lines": "auto"
+          },
+          "explains": "Each line contains ID, available now or planned: hand off status, short_desc and Ideas; whitespace normalized.",
+          "limits": [
+            "The formatted card omits the name and accepted skill text; exact code is the contract."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "topic": "Tesla stock",
+            "returns": 2,
+            "declined": []
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "pattern": "Tesla stock price monitoring",
+            "suggest": true,
+            "capabilities": [
+              "scheduled_tasks"
+            ]
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "catalog_store",
+        "conversations",
+        "profile_store",
+        "suggest_tables"
+      ],
+      "writes": [],
+      "source": [
+        {
+          "file": "harness/suggest/judge.py",
+          "symbol": "Judge.run"
+        },
+        {
+          "file": "harness/suggest/judge.py",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "_suggest_context"
+        },
+        {
+          "file": "harness/agent/llm.py",
+          "symbol": "OllamaLLM._chat"
+        },
+        {
+          "file": "harness/scripts/smoke_judge.py",
+          "symbol": "main"
+        }
+      ],
+      "limits": [
+        "The judge is an LLM and over-suggests on exploration.",
+        "chat_json can retry malformed JSON once."
+      ]
+    },
+    {
+      "id": "suggest_state",
+      "label": "Feedback, mute and cooldown",
+      "lane": "suggest",
+      "order": 4,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Gate the validated combination and persist feedback.",
+      "details": "Combination keys are sorted unique IDs joined by +. Muted keys are passed to the judge as declined combinations and checked again with cooldown before showing. Default cooldown is 10 enabled user-message ticks; like and Accept shorten it.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Canonical combination key",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "combo_key",
+            "lines": "auto"
+          },
+          "explains": "Sort unique capability IDs and join with +.",
+          "limits": [
+            "Muting a combination does not mute every combination containing one member."
+          ]
+        },
+        {
+          "title": "Mute and cooldown gate",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.allowed",
+            "lines": "auto"
+          },
+          "explains": "Allow only when muted_at is None and remaining <= 0.",
+          "limits": [
+            "Gate applies after the judge; a suppressed chip can still cost a judge call."
+          ]
+        },
+        {
+          "title": "Feedback and halving",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.record_feedback",
+            "lines": "auto"
+          },
+          "explains": "Dislike persists muted_at; like marks liked and halves remaining with ceil; save feedback.",
+          "limits": [
+            "A like does not unmute an existing dislike."
+          ]
+        },
+        {
+          "title": "Cooldown on shown",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.note_shown",
+            "lines": "auto"
+          },
+          "explains": "Persist shown suggestion and cooldown; liked keys get ceil(cooldown/2).",
+          "limits": [
+            "Service passes suggest_cooldown_messages, default 10."
+          ]
+        },
+        {
+          "title": "User message tick",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.tick",
+            "lines": "auto"
+          },
+          "explains": "Decrement positive cooldowns and increment message clock.",
+          "limits": [
+            "Disabled suggestion service does not tick."
+          ]
+        },
+        {
+          "title": "Muted list",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.list_muted",
+            "lines": "auto"
+          },
+          "explains": "Return key, title and muted_at for muted combinations.",
+          "limits": [
+            "List is persisted state, not semantic inference."
+          ]
+        },
+        {
+          "title": "Undo mute",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.unmute",
+            "lines": "auto"
+          },
+          "explains": "Clear muted_at for this combination; keep other gate state.",
+          "limits": [
+            "Unmute does not erase cooldown."
+          ]
+        },
+        {
+          "title": "Invalid verdict log",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.note_invalid",
+            "lines": "auto"
+          },
+          "explains": "Append invalid=True log row for a failed structural verdict.",
+          "limits": [
+            "Invalid output produces no chip."
+          ]
+        },
+        {
+          "title": "Muted list route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "suggestions_muted",
+            "lines": "auto"
+          },
+          "explains": "GET /api/suggestions/muted returns current muted items.",
+          "limits": [
+            "This endpoint does not change feedback."
+          ]
+        },
+        {
+          "title": "Unmute route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "suggestion_unmute",
+            "lines": "auto"
+          },
+          "explains": "DELETE /api/suggestions/muted/{key:path} clears the combination mute.",
+          "limits": [
+            "Route returns ok even when key was not muted."
+          ]
+        },
+        {
+          "title": "Inspection log route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "suggestions_log",
+            "lines": "auto"
+          },
+          "explains": "GET /api/suggestions/log returns persisted suggestions and feedback.",
+          "limits": [
+            "Log is diagnostic state rather than proof of successful execution."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "key": "scheduled_tasks",
+            "value": "dislike"
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "muted_at": "2026-12-10T12:00:00+05:30"
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "suggest_tables"
+      ],
+      "writes": [
+        "suggest_tables"
+      ],
+      "source": [
+        {
+          "file": "harness/suggest/catalog.py",
+          "symbol": "combo_key"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.allowed"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.record_feedback"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.note_shown"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.tick"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.list_muted"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.unmute"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.note_invalid"
+        }
+      ],
+      "limits": []
+    },
+    {
+      "id": "suggest_service",
+      "label": "Sidecar delivery and lifecycle",
+      "lane": "suggest",
+      "order": 5,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Emit an optional suggestion; never execute it.",
+      "details": "Validated, allowed verdict becomes one suggestion SSE event. title is user_msg; reason is pattern. A generation guard prevents old work showing after Fresh start; turn completion cancels unfinished work.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Build and emit suggestion",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService.on_topic",
+            "lines": "auto"
+          },
+          "explains": "Map verdict to id/key/title/reason/capabilities/capability_names/agent_prompt/source=topic/topic; persist shown and emit suggestion.",
+          "limits": [
+            "Failures are logged and isolated from chat."
+          ]
+        },
+        {
+          "title": "Withdraw on successful use",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService.on_turn_finished",
+            "lines": "auto"
+          },
+          "explains": "Map tools_used to catalog capabilities; withdraw live chip if any suggested capability was used.",
+          "limits": [
+            "Planned capabilities have no registered tools."
+          ]
+        },
+        {
+          "title": "Cancel unfinished sidecar",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "_settle_suggestion",
+            "lines": "auto"
+          },
+          "explains": "Cancel and settle unfinished suggestion tasks at turn completion.",
+          "limits": [
+            "Already running blocking work may continue; before_call protects queued model work."
+          ]
+        },
+        {
+          "title": "Fresh start invalidation",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService.clear",
+            "lines": "auto"
+          },
+          "explains": "Increment generation, clear shown suggestions, clear feedback/keys/log/meta and topic counters.",
+          "limits": [
+            "Retrieval cache and settings survive Fresh start."
+          ]
+        },
+        {
+          "title": "Persisted state clear",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/state.py",
+            "func": "SuggestState.clear",
+            "lines": "auto"
+          },
+          "explains": "Delete every suggestion state table row.",
+          "limits": [
+            "TopicCounter.clear handles topic rows separately."
+          ]
+        },
+        {
+          "title": "Fresh start server route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "data_clear",
+            "lines": "auto"
+          },
+          "explains": "Fresh start calls suggestion clear with data cleanup.",
+          "limits": [
+            "Active chat/approval blocks clearing."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "suggest": true
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "type": "suggestion",
+            "suggestion": {
+              "source": "topic",
+              "topic": "Tesla stock"
+            }
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "settings_store",
+        "suggest_tables"
+      ],
+      "writes": [
+        "suggest_tables"
+      ],
+      "source": [
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService.on_topic"
+        },
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService.on_turn_finished"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "_settle_suggestion"
+        },
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService.clear"
+        },
+        {
+          "file": "harness/suggest/state.py",
+          "symbol": "SuggestState.clear"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "data_clear"
+        }
+      ],
+      "limits": []
+    },
+    {
+      "id": "suggest_chip",
+      "label": "SSE chip and feedback UI",
+      "lane": "suggest",
+      "order": 6,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "user chat topic hook",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Show the offer, Because line, names and Accept/Like/Dislike.",
+      "details": "SSE suggestion shows the chip while chat is working; suggestion_withdraw clears the matching ID. Closing is local dismissal. Settings lists muted combinations and Undo unmute.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Chip rendering and Accept/feedback UI",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/ui/app.js",
+            "start": "function showSuggestion(",
+            "end": "/* ================= 2. dates ================= */"
+          },
+          "explains": "Escape displayed content; render title, Because: reason, capability names; Accept opens an editable preview; Like/Dislike POST feedback; close/Escape dismiss locally. Feedback thanks disappears after 2200 ms.",
+          "limits": [
+            "Clipboard availability depends on browser context."
+          ]
+        },
+        {
+          "title": "Muted list and undo UI",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/ui/app.js",
+            "start": "async function loadMutedSuggestions(",
+            "end": "async function renderSettings("
+          },
+          "explains": "GET /api/suggestions/muted; DELETE encoded combination key to unmute; refresh the list.",
+          "limits": [
+            "Undo removes mute; existing cooldown still applies."
+          ]
+        },
+        {
+          "title": "Feedback route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "suggestion_feedback",
+            "lines": "auto"
+          },
+          "explains": "POST /api/suggestions/{id}/feedback validates and records like/dislike.",
+          "limits": [
+            "Invalid feedback returns HTTP 400."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "type": "suggestion"
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "controls": [
+              "Accept",
+              "Like",
+              "Dislike"
+            ],
+            "reason_prefix": "Because: "
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "suggest_tables"
+      ],
+      "writes": [
+        "suggest_tables"
+      ],
+      "source": [
+        {
+          "file": "harness/ui/app.js",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/ui/app.js",
+          "symbol": "catalog entry"
+        },
+        {
+          "file": "harness/server.py",
+          "symbol": "suggestion_feedback"
+        }
+      ],
+      "limits": []
+    },
+    {
+      "id": "suggest_accept",
+      "label": "Accept and skill message assembly",
+      "lane": "suggest",
+      "order": 7,
+      "origin": "new",
+      "uses_llm": false,
+      "llm_calls": "0",
+      "runs": "explicit Accept",
+      "flows": [
+        "suggest"
+      ],
+      "summary": "Accept assembles selected skills plus Task, then asks for review.",
+      "details": "POST /api/suggestions/{id}/accept resolves saved suggestion (or supplied fallback), validates IDs/key/task and records like. UI shows editable text. All selected statuses available gives Send to assistant through normal chat; any planned status gives Copy only with a not-set-up note.",
+      "prompts": [],
+      "rules": [
+        {
+          "title": "Accept route",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/server.py",
+            "func": "suggestion_accept",
+            "lines": "auto"
+          },
+          "explains": "Delegate to service.accept; ValueError returns HTTP 400.",
+          "limits": [
+            "Accept itself executes no tools."
+          ]
+        },
+        {
+          "title": "Resolve suggestion",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService._resolve",
+            "lines": "auto"
+          },
+          "explains": "Prefer persisted log, otherwise supplied suggestion; require matching ID, nonempty known IDs and canonical key.",
+          "limits": [
+            "Fallback payload is accepted for preview assembly."
+          ]
+        },
+        {
+          "title": "Accept and positive feedback",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/service.py",
+            "func": "SuggestService.accept",
+            "lines": "auto"
+          },
+          "explains": "Require nonblank agent_prompt; assemble catalog skills plus task, record like, return executable and planned note.",
+          "limits": [
+            "Planned capabilities cannot execute."
+          ]
+        },
+        {
+          "title": "Skill and task assembly",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/suggest/catalog.py",
+            "func": "assemble_message",
+            "lines": "auto"
+          },
+          "explains": "Sort unique IDs; each block is [Skill: <name>] newline prompt_if_selected; blank line then Task: <agent_prompt>. executable is true only if all selected statuses are available.",
+          "limits": [
+            "No full catalog is supplied to the main assistant; edited accepted text is sent only on explicit Send."
+          ]
+        }
+      ],
+      "io": {
+        "input": {
+          "example": {
+            "capabilities": [
+              "scheduled_tasks"
+            ],
+            "agent_prompt": "Specify a recurring Tesla stock briefing."
+          },
+          "explain": "Representative input at this boundary."
+        },
+        "output": {
+          "example": {
+            "executable": false,
+            "controls": [
+              "Copy"
+            ]
+          },
+          "explain": "Representative output; IDs and task wording are illustrative."
+        }
+      },
+      "reads": [
+        "catalog_store",
+        "suggest_tables"
+      ],
+      "writes": [
+        "suggest_tables"
+      ],
+      "source": [
+        {
+          "file": "harness/server.py",
+          "symbol": "suggestion_accept"
+        },
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService._resolve"
+        },
+        {
+          "file": "harness/suggest/service.py",
+          "symbol": "SuggestService.accept"
+        },
+        {
+          "file": "harness/suggest/catalog.py",
+          "symbol": "assemble_message"
+        }
+      ],
+      "limits": [
+        "Send re-enters Gate, ToolPlanner, ActionGate and egress; Copy creates no automation."
+      ]
     }
   ],
   "stores": [
@@ -5812,18 +6124,18 @@
     },
     {
       "id": "suggest_tables",
-      "label": "phone.db: suggest_*",
-      "desc": "clusters/usage/feedback/keys/log/meta tables."
+      "label": "phone.db: suggestion state",
+      "desc": "suggest_topics stores topic counts and name vectors; suggest_feedback, suggest_keys, suggest_log and suggest_meta persist feedback, mute, cooldown and message ticks."
     },
     {
       "id": "suggest_index",
       "label": "suggest_index.json + RAM index",
-      "desc": "Catalog/neutral vectors, hash excludes embedding model."
+      "desc": "Catalog vectors cached by catalog hash AND embedding model name, on disk and in RAM."
     },
     {
       "id": "catalog_store",
-      "label": "Catalog JSON + neutral.json",
-      "desc": "Twelve capability definitions and twenty-five neutral anchors."
+      "label": "11 capability skill JSON files",
+      "desc": "Five available skills and six planned skills. scheduled_tasks is always included in retrieval."
     },
     {
       "id": "settings_store",
@@ -6396,96 +6708,6 @@
       "carries": "queued inline suffix"
     },
     {
-      "id": "ingress--suggest_embed",
-      "from": "ingress",
-      "to": "suggest_embed",
-      "label": "parallel query",
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "when": "suggest_enabled",
-      "carries": "parallel query"
-    },
-    {
-      "id": "suggest_embed--suggest_match",
-      "from": "suggest_embed",
-      "to": "suggest_match",
-      "label": "single vector",
-      "flows": [
-        "suggest"
-      ],
-      "when": "embedding success; same generation",
-      "carries": "single vector"
-    },
-    {
-      "id": "suggest_match--suggest_state",
-      "from": "suggest_match",
-      "to": "suggest_state",
-      "label": "primary/read/vector",
-      "flows": [
-        "suggest"
-      ],
-      "when": "enabled successful match",
-      "carries": "primary/read/vector"
-    },
-    {
-      "id": "suggest_state--suggest_service",
-      "from": "suggest_state",
-      "to": "suggest_service",
-      "label": "repeat or match choice",
-      "flows": [
-        "suggest"
-      ],
-      "when": "allowed combination",
-      "carries": "repeat or match choice"
-    },
-    {
-      "id": "suggest_service--suggest_chip",
-      "from": "suggest_service",
-      "to": "suggest_chip",
-      "label": "suggestion SSE",
-      "flows": [
-        "suggest"
-      ],
-      "when": "one selected chip",
-      "carries": "suggestion SSE"
-    },
-    {
-      "id": "suggest_chip--suggest_state",
-      "from": "suggest_chip",
-      "to": "suggest_state",
-      "label": "like/dislike",
-      "flows": [
-        "suggest"
-      ],
-      "when": "feedback succeeds",
-      "carries": "like/dislike"
-    },
-    {
-      "id": "executor--suggest_service",
-      "from": "executor",
-      "to": "suggest_service",
-      "label": "tools_used",
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "when": "turn finish, only successful tools",
-      "carries": "tools_used"
-    },
-    {
-      "id": "suggest_service--suggest_cleanup",
-      "from": "suggest_service",
-      "to": "suggest_cleanup",
-      "label": "background cleanup",
-      "flows": [
-        "suggest"
-      ],
-      "when": "completion and idle lane available",
-      "carries": "background cleanup"
-    },
-    {
       "id": "settings--llm",
       "from": "settings",
       "to": "llm",
@@ -6507,30 +6729,6 @@
       ],
       "when": "worker tick and cycle",
       "carries": "flags/delay/budgets"
-    },
-    {
-      "id": "settings--suggest_embed",
-      "from": "settings",
-      "to": "suggest_embed",
-      "label": "endpoint/embedder",
-      "flows": [
-        "controls",
-        "suggest"
-      ],
-      "when": "each embedding request",
-      "carries": "endpoint/embedder"
-    },
-    {
-      "id": "maintenance--suggest_service",
-      "from": "maintenance",
-      "to": "suggest_service",
-      "label": "invalidate + clear",
-      "flows": [
-        "controls",
-        "suggest"
-      ],
-      "when": "phone/agent state clear",
-      "carries": "invalidate + clear"
     },
     {
       "id": "maintenance--clock",
@@ -7625,185 +7823,6 @@
       "carries": "write chroma"
     },
     {
-      "id": "catalog_store--suggest_embed",
-      "from": "catalog_store",
-      "to": "suggest_embed",
-      "label": "read catalog_store",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read catalog_store"
-    },
-    {
-      "id": "suggest_index--suggest_embed",
-      "from": "suggest_index",
-      "to": "suggest_embed",
-      "label": "read suggest_index",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_index"
-    },
-    {
-      "id": "settings_store--suggest_embed",
-      "from": "settings_store",
-      "to": "suggest_embed",
-      "label": "read settings_store",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read settings_store"
-    },
-    {
-      "id": "suggest_embed--suggest_index",
-      "from": "suggest_embed",
-      "to": "suggest_index",
-      "label": "write suggest_index",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when branch writes state",
-      "carries": "write suggest_index"
-    },
-    {
-      "id": "catalog_store--suggest_match",
-      "from": "catalog_store",
-      "to": "suggest_match",
-      "label": "read catalog_store",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read catalog_store"
-    },
-    {
-      "id": "suggest_index--suggest_match",
-      "from": "suggest_index",
-      "to": "suggest_match",
-      "label": "read suggest_index",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_index"
-    },
-    {
-      "id": "suggest_tables--suggest_match",
-      "from": "suggest_tables",
-      "to": "suggest_match",
-      "label": "read suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_tables"
-    },
-    {
-      "id": "suggest_tables--suggest_state",
-      "from": "suggest_tables",
-      "to": "suggest_state",
-      "label": "read suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_tables"
-    },
-    {
-      "id": "suggest_state--suggest_tables",
-      "from": "suggest_state",
-      "to": "suggest_tables",
-      "label": "write suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when branch writes state",
-      "carries": "write suggest_tables"
-    },
-    {
-      "id": "settings_store--suggest_service",
-      "from": "settings_store",
-      "to": "suggest_service",
-      "label": "read settings_store",
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read settings_store"
-    },
-    {
-      "id": "suggest_tables--suggest_service",
-      "from": "suggest_tables",
-      "to": "suggest_service",
-      "label": "read suggest_tables",
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_tables"
-    },
-    {
-      "id": "suggest_service--suggest_tables",
-      "from": "suggest_service",
-      "to": "suggest_tables",
-      "label": "write suggest_tables",
-      "flows": [
-        "suggest",
-        "chat"
-      ],
-      "when": "when branch writes state",
-      "carries": "write suggest_tables"
-    },
-    {
-      "id": "suggest_tables--suggest_chip",
-      "from": "suggest_tables",
-      "to": "suggest_chip",
-      "label": "read suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_tables"
-    },
-    {
-      "id": "suggest_chip--suggest_tables",
-      "from": "suggest_chip",
-      "to": "suggest_tables",
-      "label": "write suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when branch writes state",
-      "carries": "write suggest_tables"
-    },
-    {
-      "id": "suggest_tables--suggest_cleanup",
-      "from": "suggest_tables",
-      "to": "suggest_cleanup",
-      "label": "read suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when stage accesses input store",
-      "carries": "read suggest_tables"
-    },
-    {
-      "id": "suggest_cleanup--suggest_tables",
-      "from": "suggest_cleanup",
-      "to": "suggest_tables",
-      "label": "write suggest_tables",
-      "flows": [
-        "suggest"
-      ],
-      "when": "when branch writes state",
-      "carries": "write suggest_tables"
-    },
-    {
       "id": "settings_store--settings",
       "from": "settings_store",
       "to": "settings",
@@ -8219,6 +8238,402 @@
       ],
       "when": "when branch writes state",
       "carries": "write pending_confirmations"
+    },
+    {
+      "id": "tm--suggest_topics",
+      "from": "tm",
+      "to": "suggest_topics",
+      "label": "topic result + query",
+      "flows": [
+        "suggest"
+      ],
+      "when": "every enabled user chat turn",
+      "carries": "topic result + query"
+    },
+    {
+      "id": "suggest_topics--suggest_retrieval",
+      "from": "suggest_topics",
+      "to": "suggest_retrieval",
+      "label": "resolved topic + return count",
+      "flows": [
+        "suggest"
+      ],
+      "when": "return count reaches setting; reset to 0",
+      "carries": "resolved topic + return count"
+    },
+    {
+      "id": "suggest_catalog--suggest_retrieval",
+      "from": "suggest_catalog",
+      "to": "suggest_retrieval",
+      "label": "capabilities",
+      "flows": [
+        "suggest"
+      ],
+      "when": "index build",
+      "carries": "capabilities"
+    },
+    {
+      "id": "suggest_retrieval--suggest_judge",
+      "from": "suggest_retrieval",
+      "to": "suggest_judge",
+      "label": "retrieved cards",
+      "flows": [
+        "suggest"
+      ],
+      "when": "threshold reached",
+      "carries": "retrieved cards"
+    },
+    {
+      "id": "suggest_judge--suggest_state",
+      "from": "suggest_judge",
+      "to": "suggest_state",
+      "label": "validated verdict",
+      "flows": [
+        "suggest"
+      ],
+      "when": "suggest=true",
+      "carries": "validated verdict"
+    },
+    {
+      "id": "suggest_state--suggest_service",
+      "from": "suggest_state",
+      "to": "suggest_service",
+      "label": "allowed combination",
+      "flows": [
+        "suggest"
+      ],
+      "when": "not muted and cooldown expired",
+      "carries": "allowed combination"
+    },
+    {
+      "id": "suggest_service--suggest_chip",
+      "from": "suggest_service",
+      "to": "suggest_chip",
+      "label": "suggestion SSE",
+      "flows": [
+        "suggest"
+      ],
+      "when": "allowed verdict during turn",
+      "carries": "suggestion SSE"
+    },
+    {
+      "id": "suggest_chip--suggest_state",
+      "from": "suggest_chip",
+      "to": "suggest_state",
+      "label": "like/dislike",
+      "flows": [
+        "suggest"
+      ],
+      "when": "explicit feedback",
+      "carries": "like/dislike"
+    },
+    {
+      "id": "suggest_chip--suggest_accept",
+      "from": "suggest_chip",
+      "to": "suggest_accept",
+      "label": "Accept",
+      "flows": [
+        "suggest"
+      ],
+      "when": "explicit click",
+      "carries": "Accept"
+    },
+    {
+      "id": "suggest_accept--ingress",
+      "from": "suggest_accept",
+      "to": "ingress",
+      "label": "reviewed skill message + Task",
+      "flows": [
+        "suggest"
+      ],
+      "when": "available only; explicit Send",
+      "carries": "reviewed skill message + Task"
+    },
+    {
+      "id": "executor--suggest_service",
+      "from": "executor",
+      "to": "suggest_service",
+      "label": "tools_used",
+      "flows": [
+        "suggest"
+      ],
+      "when": "turn finish",
+      "carries": "tools_used"
+    },
+    {
+      "id": "maintenance--suggest_service",
+      "from": "maintenance",
+      "to": "suggest_service",
+      "label": "invalidate + clear",
+      "flows": [
+        "suggest"
+      ],
+      "when": "Fresh start or agent/phone reset",
+      "carries": "invalidate + clear"
+    },
+    {
+      "id": "settings--suggest_topics",
+      "from": "settings",
+      "to": "suggest_topics",
+      "label": "enabled + threshold",
+      "flows": [
+        "suggest"
+      ],
+      "when": "live settings",
+      "carries": "enabled + threshold"
+    },
+    {
+      "id": "settings--suggest_retrieval",
+      "from": "settings",
+      "to": "suggest_retrieval",
+      "label": "top_k + embedding model",
+      "flows": [
+        "suggest"
+      ],
+      "when": "live settings",
+      "carries": "top_k + embedding model"
+    },
+    {
+      "id": "suggest_tables--suggest_topics",
+      "from": "suggest_tables",
+      "to": "suggest_topics",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "settings_store--suggest_topics",
+      "from": "settings_store",
+      "to": "suggest_topics",
+      "label": "read settings_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read settings_store"
+    },
+    {
+      "id": "suggest_topics--suggest_tables",
+      "from": "suggest_topics",
+      "to": "suggest_tables",
+      "label": "write suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_tables"
+    },
+    {
+      "id": "catalog_store--suggest_catalog",
+      "from": "catalog_store",
+      "to": "suggest_catalog",
+      "label": "read catalog_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read catalog_store"
+    },
+    {
+      "id": "catalog_store--suggest_retrieval",
+      "from": "catalog_store",
+      "to": "suggest_retrieval",
+      "label": "read catalog_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read catalog_store"
+    },
+    {
+      "id": "suggest_index--suggest_retrieval",
+      "from": "suggest_index",
+      "to": "suggest_retrieval",
+      "label": "read suggest_index",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_index"
+    },
+    {
+      "id": "settings_store--suggest_retrieval",
+      "from": "settings_store",
+      "to": "suggest_retrieval",
+      "label": "read settings_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read settings_store"
+    },
+    {
+      "id": "suggest_retrieval--suggest_index",
+      "from": "suggest_retrieval",
+      "to": "suggest_index",
+      "label": "write suggest_index",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_index"
+    },
+    {
+      "id": "catalog_store--suggest_judge",
+      "from": "catalog_store",
+      "to": "suggest_judge",
+      "label": "read catalog_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read catalog_store"
+    },
+    {
+      "id": "conversations--suggest_judge",
+      "from": "conversations",
+      "to": "suggest_judge",
+      "label": "read conversations",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read conversations"
+    },
+    {
+      "id": "profile_store--suggest_judge",
+      "from": "profile_store",
+      "to": "suggest_judge",
+      "label": "read profile_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read profile_store"
+    },
+    {
+      "id": "suggest_tables--suggest_judge",
+      "from": "suggest_tables",
+      "to": "suggest_judge",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "suggest_tables--suggest_state",
+      "from": "suggest_tables",
+      "to": "suggest_state",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "suggest_state--suggest_tables",
+      "from": "suggest_state",
+      "to": "suggest_tables",
+      "label": "write suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_tables"
+    },
+    {
+      "id": "settings_store--suggest_service",
+      "from": "settings_store",
+      "to": "suggest_service",
+      "label": "read settings_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read settings_store"
+    },
+    {
+      "id": "suggest_tables--suggest_service",
+      "from": "suggest_tables",
+      "to": "suggest_service",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "suggest_service--suggest_tables",
+      "from": "suggest_service",
+      "to": "suggest_tables",
+      "label": "write suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_tables"
+    },
+    {
+      "id": "suggest_tables--suggest_chip",
+      "from": "suggest_tables",
+      "to": "suggest_chip",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "suggest_chip--suggest_tables",
+      "from": "suggest_chip",
+      "to": "suggest_tables",
+      "label": "write suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_tables"
+    },
+    {
+      "id": "catalog_store--suggest_accept",
+      "from": "catalog_store",
+      "to": "suggest_accept",
+      "label": "read catalog_store",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read catalog_store"
+    },
+    {
+      "id": "suggest_tables--suggest_accept",
+      "from": "suggest_tables",
+      "to": "suggest_accept",
+      "label": "read suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "read suggest_tables"
+    },
+    {
+      "id": "suggest_accept--suggest_tables",
+      "from": "suggest_accept",
+      "to": "suggest_tables",
+      "label": "write suggest_tables",
+      "flows": [
+        "suggest"
+      ],
+      "when": "when applicable",
+      "carries": "write suggest_tables"
     }
   ],
   "settings": [
@@ -8374,6 +8789,83 @@
         "name": "DEFAULT",
         "as": "constants",
         "json_path": "suggest_enabled"
+      }
+    },
+    {
+      "key": "suggest_topic_returns",
+      "default": 2,
+      "meaning": "Returning-topic count needed to trigger judge, then reset; strict integer >=1.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_topic_returns"
+      }
+    },
+    {
+      "key": "suggest_top_k",
+      "default": 4,
+      "meaning": "Retrieve top k plus always_include; strict integer 1-10.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_top_k"
+      }
+    },
+    {
+      "key": "suggest_recent_messages",
+      "default": 6,
+      "meaning": "Last user messages in resolved topic passed to judge.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_recent_messages"
+      }
+    },
+    {
+      "key": "suggest_cooldown_messages",
+      "default": 10,
+      "meaning": "Enabled message ticks after showing a combination; likes halve cooldown.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_cooldown_messages"
+      }
+    },
+    {
+      "key": "suggest_pattern_max_chars",
+      "default": 1000,
+      "meaning": "Maximum judge pattern string length.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_pattern_max_chars"
+      }
+    },
+    {
+      "key": "suggest_user_msg_max_chars",
+      "default": 240,
+      "meaning": "Maximum chip title string length.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_user_msg_max_chars"
+      }
+    },
+    {
+      "key": "suggest_agent_prompt_max_chars",
+      "default": 4000,
+      "meaning": "Maximum accepted task string length.",
+      "ref": {
+        "file": "harness/server.py",
+        "name": "DEFAULT",
+        "as": "constants",
+        "json_path": "suggest_agent_prompt_max_chars"
       }
     }
   ],

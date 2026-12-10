@@ -1,87 +1,78 @@
-"""File-backed capability descriptions and offline retrieval diagnostics."""
+"""Validated capability descriptions, retrieval cards and accepted skill messages."""
 import hashlib
 import json
-import re
 from pathlib import Path
-from string import Formatter
 
-from .embed import cosine
+from harness.agent.registry import REGISTRY
 
 
 class CatalogError(ValueError):
     pass
 
 
-def _validate(item):
-    strings = ("id", "name", "description", "title_template", "reason_template")
-    for field in strings:
-        if not isinstance(item.get(field), str) or not item[field].strip():
-            raise ValueError(field + " must be a nonempty string")
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", item["id"]):
-        raise ValueError("id must be a lowercase identifier")
-    if item.get("kind") not in {"tool", "suggest_only"}:
-        raise ValueError("kind must be tool or suggest_only")
-    if item.get("role") not in {"primary", "connector"}:
-        raise ValueError("role must be primary or connector")
-    for field in ("pair_title_template", "pair_reason_template"):
-        if field in item and (not isinstance(item[field], str) or not item[field].strip()):
-            raise ValueError(field + " must be a nonempty string when present")
-    if "suggest_alone" in item and not isinstance(item["suggest_alone"], bool):
-        raise ValueError("suggest_alone must be a boolean")
-    for field in ("examples", "cues", "tool_prefixes"):
-        values = item.get(field)
+def lint_catalog(catalog, registry=None):
+    registry = REGISTRY if registry is None else registry
+    if not isinstance(catalog, list):
+        return ["catalog must be a list"]
+    problems, seen = [], set()
+    for index, item in enumerate(catalog):
+        if not isinstance(item, dict):
+            problems.append(str(index) + ": capability must be an object")
+            continue
+        label = str(item.get("id", index))
+        errors = []
+        for field in ("id", "name", "short_desc", "prompt_if_selected"):
+            if not isinstance(item.get(field), str) or not item[field].strip():
+                errors.append(field + " must be a nonempty string")
+        ident = item.get("id")
+        if isinstance(ident, str):
+            if ident in seen:
+                errors.append("duplicate capability id " + ident)
+            seen.add(ident)
+        status = item.get("status")
+        if status not in ("available", "planned"):
+            errors.append("status must be available or planned")
+        values = item.get("tools")
         if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
-            raise ValueError(field + " must be a list of nonempty strings")
-    if not 5 <= len(item["examples"]) <= 10:
-        raise ValueError("examples must contain 5-10 sentences")
-    if any(c != c.lower() for c in item["cues"]):
-        raise ValueError("cues must be lowercase")
-    if type(item.get("read_type")) is not bool:
-        raise ValueError("read_type must be boolean")
-    if type(item.get("cooldown_messages")) is not int or item["cooldown_messages"] < 0:
-        raise ValueError("cooldown_messages must be a nonnegative integer")
-    if (item["kind"] == "tool") != bool(item["tool_prefixes"]):
-        raise ValueError("tool_prefixes must be nonempty only for tool capabilities")
-    if item["id"] in {"cron", "email_trigger", "message_trigger"} and item["role"] != "connector":
-        raise ValueError("trigger and cron capabilities must have connector role")
-    for field in ("title_template", "reason_template"):
-        for _, name, spec, conversion in Formatter().parse(item[field]):
-            if name is not None and (name not in {"name", "capability", "primary", "connector", "description"} or spec or conversion):
-                raise ValueError(field + " contains an unsupported placeholder")
+            errors.append("tools must be a list of nonempty strings")
+        else:
+            errors.extend("unknown tool " + v for v in values if v not in registry)
+            if status == "available" and not values:
+                errors.append("available capability must have tools")
+            if status == "planned" and values:
+                errors.append("planned capability must have no tools")
+        for field, minimum, maximum in (("short_desc", 40, 320), ("prompt_if_selected", 60, 900)):
+            if isinstance(item.get(field), str) and not minimum <= len(item[field]) <= maximum:
+                errors.append(field + " must be " + str(minimum) + "-" + str(maximum) + " characters")
+        ideas = item.get("ideas")
+        if not isinstance(ideas, list) or not 3 <= len(ideas) <= 5:
+            errors.append("ideas must contain 3-5 directions")
+        if isinstance(ideas, list) and any(not isinstance(v, str) or not v.strip() or not 10 <= len(v) <= 140 for v in ideas):
+            errors.append("ideas must be nonempty strings of 10-140 characters")
+        if "always_include" in item and type(item["always_include"]) is not bool:
+            errors.append("always_include must be a boolean")
+        problems.extend(label + ": " + error for error in errors)
+    return problems
 
 
 def load_catalog(path=None):
     directory = Path(path) if path is not None else Path(__file__).with_name("catalog")
+    catalog = []
     try:
         files = sorted(directory.glob("*.json"))
         if not directory.is_dir() or not files:
             raise CatalogError(str(directory) + ": no capability JSON files")
+        for file in files:
+            try:
+                catalog.append(json.loads(file.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as exc:
+                raise CatalogError(file.name + ": " + str(exc)) from exc
     except OSError as exc:
         raise CatalogError(str(directory) + ": " + str(exc)) from exc
-    catalog, seen = [], set()
-    for file in files:
-        try:
-            item = json.loads(file.read_text(encoding="utf-8"))
-            if not isinstance(item, dict):
-                raise ValueError("capability must be an object")
-            _validate(item)
-            if item["id"] in seen:
-                raise ValueError("duplicate capability id " + item["id"])
-            seen.add(item["id"])
-            catalog.append(item)
-        except (OSError, ValueError, TypeError) as exc:
-            raise CatalogError(file.name + ": " + str(exc)) from exc
-    return catalog
-
-
-def combo_texts(primary, connector):
-    """Title and reason for a primary+connector suggestion. A primary can override the connector's wording
-    (`pair_title_template`, `pair_reason_template`); otherwise the connector's templates are used."""
-    context = {"name": connector["name"], "capability": primary["name"], "primary": primary["name"],
-               "connector": connector["name"], "description": connector["description"]}
-    title = primary.get("pair_title_template") or connector["title_template"]
-    reason = primary.get("pair_reason_template") or connector["reason_template"]
-    return title.format(**context), reason.format(**context)
+    problems = lint_catalog(catalog)
+    if problems:
+        raise CatalogError("; ".join(problems))
+    return sorted(catalog, key=lambda c: c["id"])
 
 
 def catalog_hash(catalog):
@@ -89,29 +80,28 @@ def catalog_hash(catalog):
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def capability_for_tool(tool_name, catalog=None):
-    matches = [(len(prefix), item["id"]) for item in (load_catalog() if catalog is None else catalog)
-               if item["kind"] == "tool" for prefix in item["tool_prefixes"] if tool_name.startswith(prefix)]
-    return max(matches)[1] if matches else None
+def retrieval_text(capability):
+    return "\n".join([capability["name"], capability["short_desc"], *capability["ideas"]])
 
 
-def lint_catalog(catalog, embed_fn):
-    """Each query example must retrieve its own capability among the same kind."""
-    examples = [(item, example) for item in catalog for example in item["examples"]]
-    if not examples:
-        return []
-    texts = [example for _, example in examples]
-    documents, queries = embed_fn(texts, "document"), embed_fn(texts, "query")
-    if len(documents) != len(texts) or len(queries) != len(texts):
-        raise ValueError("Embedding count differs from example count")
-    problems = []
-    for (owner, example), query in zip(examples, queries):
-        scores = {}
-        for (candidate, _), vector in zip(examples, documents):
-            if candidate["kind"] == owner["kind"]:
-                scores[candidate["id"]] = max(scores.get(candidate["id"], -1.0), cosine(query, vector))
-        best = max(scores.values())
-        winners = sorted(key for key, score in scores.items() if abs(score - best) < 1e-9)
-        if winners != [owner["id"]]:
-            problems.append(owner["id"] + ": " + repr(example) + " collides with " + ", ".join(winners))
-    return problems
+def capability_card(capability):
+    status = "available now" if capability["status"] == "available" else "planned: hand off"
+    text = "- " + capability["id"] + " [" + status + "]: " + capability["short_desc"]
+    return " ".join((text + " Ideas: " + "; ".join(capability["ideas"])).split())
+
+
+def combo_key(ids):
+    return "+".join(sorted(set(ids)))
+
+
+def assemble_message(catalog, capability_ids, task):
+    by_id = {item["id"]: item for item in catalog}
+    selected = []
+    for ident in sorted(set(capability_ids)):
+        if ident not in by_id:
+            raise CatalogError("unknown capability id " + str(ident))
+        selected.append(by_id[ident])
+    skills = ["[Skill: " + item["name"] + "]\n" + item["prompt_if_selected"] for item in selected]
+    return {"message": "\n\n".join([*skills, "Task: " + task]),
+            "executable": all(item["status"] == "available" for item in selected),
+            "capabilities": [{field: item[field] for field in ("id", "name", "status")} for item in selected]}

@@ -6,7 +6,7 @@ rewritten) so no file under the running Chroma client is deleted.
 
 SCOPES = ("phone_seed", "phone_empty", "memory", "chat", "agent_state", "all", "fresh")
 AGENT_STATE_TABLES = ("idle_queue", "prediction_report", "idle_delivery", "open_loops", "proposed_artifacts",
-                      "suggest_clusters", "suggest_usage", "suggest_feedback", "suggest_keys", "suggest_log", "suggest_meta")
+                      "suggest_topics", "suggest_feedback", "suggest_keys", "suggest_log", "suggest_meta")
 
 
 def clear_memory(memory):

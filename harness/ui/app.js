@@ -12,7 +12,7 @@ const state = {
   busy: false, renderSeq: 0, phoneOffset: 0,
   thread: null, mode: 'contact', drafts: {}, sys: {}, pendingMsgs: {}, read: JSON.parse(localStorage.proactRead || '{}'),
   mem: null, lastClock: 0,
-  suggestion: null, suggestionTimer: null, suggestionPending: false, mutedSeq: 0,
+  suggestion: null, suggestionPreview: null, suggestionTimer: null, suggestionPending: false, mutedSeq: 0,
 };
 
 function esc(s = '') { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -49,9 +49,8 @@ const chip = (t, kind = '') => `<span class="chip ${kind}">${esc(t)}</span>`;
 const initial = s => esc((s || '?').trim()[0]?.toUpperCase() || '?');
 const sameSig = (key, val) => { const s = JSON.stringify(val); if (state.sig[key] === s) return true; state.sig[key] = s; return false; };
 
-/* Suggestions are independent of chat: no tool execution or approval flow. */
-const CAPABILITY_NAMES = { notes: 'Notes', calendar: 'Calendar', messages: 'Messages', alarm: 'Alarm', reminders: 'Reminders', collage: 'Collage', photo_organizer: 'Photo organizer', health_analyzer: 'Health analyzer', cron: 'Cron', email_trigger: 'Email trigger', message_trigger: 'Message trigger' };
-const capabilityName = id => CAPABILITY_NAMES[id] || String(id).replace(/_/g, ' ');
+/* Accepted suggestions enter the normal chat path after review. */
+const capabilityName = id => String(id).split('_').join(' ');
 
 function positionSuggestion() {
   const box = $('#capability-suggestion'); if (!box || box.classList.contains('hidden')) return;
@@ -79,10 +78,10 @@ function positionSuggestion() {
 function clearSuggestion(id) {
   if (id !== undefined && state.suggestion?.id !== id) return;
   clearTimeout(state.suggestionTimer); state.suggestionTimer = null;
-  state.suggestion = null; state.suggestionPending = false;
+  state.suggestion = null; state.suggestionPreview = null; state.suggestionPending = false;
   const box = $('#capability-suggestion'); if (!box) return;
   const hadFocus = box.contains(document.activeElement);
-  box.classList.add('hidden'); box.classList.remove('suggestion-obscured'); box.innerHTML = '';
+  box.classList.add('hidden'); box.classList.remove('suggestion-obscured'); box.removeAttribute('aria-busy'); box.innerHTML = '';
   if (hadFocus) $('#chat-input')?.focus({ preventScroll: true });
 }
 
@@ -91,8 +90,8 @@ function showSuggestion(suggestion) {
   clearSuggestion();
   const box = $('#capability-suggestion'); if (!box) return;
   state.suggestion = { ...suggestion };
-  const names = Array.isArray(suggestion.capabilities) ? suggestion.capabilities.filter(id => typeof id === 'string') : [];
-  box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><h3>${esc(suggestion.title)}</h3><p>${esc(suggestion.reason)}</p><div class="suggestion-tags">${names.map(id => chip(capabilityName(id))).join('')}</div><div class="suggestion-actions"><button type="button" class="btn" data-suggestion-feedback="like" aria-label="Like suggestion"><span aria-hidden="true">&#128077;</span> Like</button><button type="button" class="btn" data-suggestion-feedback="dislike" aria-label="Dislike and mute this suggestion"><span aria-hidden="true">&#128078;</span> Dislike</button></div>`;
+  const names = Array.isArray(suggestion.capability_names) ? suggestion.capability_names.filter(name => typeof name === 'string') : [];
+  box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><h3>${esc(suggestion.title)}</h3><p>Because: ${esc(suggestion.reason)}</p><div class="suggestion-tags">${names.map(name => chip(name)).join('')}</div><div class="suggestion-actions"><button type="button" class="primary" data-suggestion-accept>Accept</button><button type="button" class="btn" data-suggestion-feedback="like" aria-label="Like suggestion"><span aria-hidden="true">&#128077;</span> Like</button><button type="button" class="btn" data-suggestion-feedback="dislike" aria-label="Dislike and mute this suggestion"><span aria-hidden="true">&#128078;</span> Dislike</button></div>`;
   box.classList.remove('hidden'); positionSuggestion();
 }
 
@@ -102,11 +101,59 @@ async function suggestionRequest(url, opts) {
   return result;
 }
 
+function setSuggestionPending(pending) {
+  state.suggestionPending = pending;
+  const box = $('#capability-suggestion'); if (!box) return;
+  box.setAttribute('aria-busy', String(pending));
+  box.querySelectorAll('button:not([data-suggestion-close])').forEach(b => b.disabled = pending || (b.hasAttribute('data-suggestion-send') && state.busy));
+}
+
+async function acceptSuggestion() {
+  const suggestion = state.suggestion, box = $('#capability-suggestion');
+  if (!suggestion || !box || state.suggestionPending || state.suggestionPreview) return;
+  setSuggestionPending(true);
+  try {
+    const result = await suggestionRequest(`/api/suggestions/${encodeURIComponent(suggestion.id)}/accept`, { method: 'POST', body: JSON.stringify({ suggestion }) });
+    if (typeof result.message !== 'string' || typeof result.executable !== 'boolean') throw Error('Invalid suggestion response');
+    if (state.suggestion !== suggestion) return;
+    const hadFocus = box.contains(document.activeElement);
+    state.suggestionPreview = { message: result.message, executable: result.executable };
+    box.querySelector('.suggestion-actions')?.remove();
+    const panel = document.createElement('div'); panel.className = 'suggestion-preview';
+    panel.innerHTML = `<label for="suggestion-message">Review and edit the message</label><textarea id="suggestion-message" rows="6"></textarea>${result.executable ? '' : '<p id="suggestion-note">Not set up yet, copy this to use elsewhere.</p>'}<div class="suggestion-actions"><button type="button" class="primary" ${result.executable ? 'data-suggestion-send' : 'data-suggestion-copy'}>${result.executable ? 'Send to assistant' : 'Copy'}</button></div>`;
+    const input = panel.querySelector('textarea'); input.value = result.message;
+    if (!result.executable) input.setAttribute('aria-describedby', 'suggestion-note');
+    box.append(panel);
+    if (hadFocus) input.focus({ preventScroll: true });
+    positionSuggestion();
+  } catch (e) { toast('Could not accept suggestion: ' + (e.message || e), 'error'); }
+  finally { if (state.suggestion === suggestion) setSuggestionPending(false); }
+}
+
+async function useSuggestion(copy = false) {
+  const suggestion = state.suggestion, preview = state.suggestionPreview;
+  const input = $('#suggestion-message');
+  if (!suggestion || !preview || !input || state.suggestionPending) return;
+  const text = input.value.trim();
+  if (!text) { toast('Enter a message first', 'error'); input.focus(); return; }
+  if (!copy) {
+    if (!preview.executable || state.busy) return;
+    sendChat(text);
+    return;
+  }
+  setSuggestionPending(true);
+  try {
+    if (!navigator.clipboard?.writeText) throw Error('Clipboard unavailable; select and copy the message');
+    await navigator.clipboard.writeText(text);
+    toast('Message copied', 'success');
+  } catch (e) { toast('Could not copy suggestion: ' + (e.message || e), 'error'); }
+  finally { if (state.suggestion === suggestion) setSuggestionPending(false); }
+}
+
 async function sendSuggestionFeedback(value) {
   const suggestion = state.suggestion, box = $('#capability-suggestion');
   if (!suggestion || !box || state.suggestionPending || !['like', 'dislike'].includes(value)) return;
-  state.suggestionPending = true;
-  box.querySelectorAll('[data-suggestion-feedback]').forEach(b => b.disabled = true);
+  setSuggestionPending(true);
   try {
     await suggestionRequest(`/api/suggestions/${encodeURIComponent(suggestion.id)}/feedback`, { method: 'POST', body: JSON.stringify({ value, suggestion }) });
     if (state.suggestion === suggestion) {
@@ -120,14 +167,16 @@ async function sendSuggestionFeedback(value) {
   } catch (e) { toast('Could not save suggestion feedback: ' + (e.message || e), 'error'); }
   finally {
     if (state.suggestion === suggestion) {
-      state.suggestionPending = false;
-      box.querySelectorAll('[data-suggestion-feedback]').forEach(b => b.disabled = false);
+      setSuggestionPending(false);
     }
   }
 }
 
 $('#capability-suggestion')?.addEventListener('click', e => {
-  if (e.target.closest('[data-suggestion-close]')) clearSuggestion();
+  if (e.target.closest('[data-suggestion-close]')) { clearSuggestion(); return; }
+  if (e.target.closest('[data-suggestion-accept]')) acceptSuggestion();
+  if (e.target.closest('[data-suggestion-send]')) useSuggestion();
+  if (e.target.closest('[data-suggestion-copy]')) useSuggestion(true);
   const button = e.target.closest('[data-suggestion-feedback]');
   if (button) sendSuggestionFeedback(button.dataset.suggestionFeedback);
 });
@@ -141,7 +190,7 @@ if (typeof ResizeObserver !== 'undefined') {
   ['#chat-form', '#toasts', '.chat-pane'].forEach(selector => { const node = $(selector); if (node) observer.observe(node); });
 }
 window.__demoSuggestion = (partial = {}) => {
-  const suggestion = { id: crypto.randomUUID().replace(/-/g, ''), key: 'calendar+cron', capabilities: ['calendar', 'cron'], title: 'Daily schedule briefing', reason: 'You asked this twice. A daily Cron could do it.', confidence: 0.9, source: 'repeat', turn_id: crypto.randomUUID().replace(/-/g, ''), created_at: isoLocal(nowPhone()), ...partial };
+  const suggestion = { id: crypto.randomUUID().replace(/-/g, ''), key: 'calendar_manager+scheduled_tasks', title: 'Would you like a daily schedule briefing?', reason: 'You keep checking your upcoming calendar events.', capabilities: ['calendar_manager', 'scheduled_tasks'], capability_names: ['Calendar manager', 'Scheduled tasks'], agent_prompt: 'Prepare a specification for a daily briefing of my upcoming calendar events. Ask me what time and which days I want it, and explain what needs to be set up.', source: 'topic', topic: 'Daily schedule', ...partial };
   showSuggestion(suggestion); return suggestion;
 };
 
@@ -732,7 +781,7 @@ async function renderSettings(p, seq) {
   const fill = st => {
     if (stale(seq) || !$('#settings-top')) return;
     const ok = st.status.reachable && st.status.model_available;
-    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
+    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic returns before suggesting<input name="suggest_topic_returns" type="number" min="1" step="1" required value="${esc(st.suggest_topic_returns ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
   };
   if (s) fill(s); loadSettings().then(fill).catch(e => { $('#settings-top') && ($('#settings-top').innerHTML = `<div class="warning">${esc(e.message)}</div>`); });
 }
@@ -747,6 +796,8 @@ actions['fetch-models'] = b => busy(b, async () => {
 $('#panel').addEventListener('submit', async e => {
   if (e.target.id !== 'settings-form') return; e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target)); d.temperature = Number(d.temperature); d.num_ctx = Number(d.num_ctx); d.auto_approve_write_self = e.target.elements.auto_approve_write_self.checked;
+  d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_returns = Number(d.suggest_topic_returns); d.suggest_top_k = Number(d.suggest_top_k);
+  if (!Number.isInteger(d.suggest_topic_returns) || d.suggest_topic_returns < 1 || !Number.isInteger(d.suggest_top_k) || d.suggest_top_k < 1 || d.suggest_top_k > 10) return toast('Use whole numbers: topic returns at least 1, capabilities from 1 to 10', 'error');
   await busy(e.target.querySelector('.primary'), async () => { const out = await put('/api/settings', d); state.settings = { ...state.settings, ...out }; toast('Settings saved', 'success'); status(out.status); });
 });
 $('#retry-ollama').onclick = e => busy(e.currentTarget, async () => { const s = await loadSettings(true); toast(s.status.warning || 'Ollama connected', s.status.reachable ? 'success' : 'error'); });
@@ -811,7 +862,7 @@ async function sendChat(text) {
       }
     }
   } catch (e) { assistant.innerHTML = `<span style="color:var(--bad)">Could not reach the assistant: ${esc(e.message)}</span>`; }
-  finally { state.busy = false; $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin'); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
+  finally { state.busy = false; setSuggestionPending(state.suggestionPending); $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin'); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
 }
 function renderConfirmation(node, e) {
   node.innerHTML = `Action needs approval<div class="confirm-card"><strong>${esc(e.card.tool)} · ${esc(e.card.kind)}</strong>${kvList(e.card.args) || ''}${jsonView(e.card.args, 'arguments JSON')}<div class="confirm-actions"><button class="primary" data-confirm="approve">Approve</button><button class="secondary" data-confirm="edit">Edit</button><button class="secondary" data-confirm="reject">Reject</button></div></div>`;

@@ -34,7 +34,7 @@ def test_scenario_links_summaries_rules_and_prompt_variables(documents):
         assert node["io"]["input"]["explain"] and node["io"]["output"]["explain"]
         assert node["io"]["input"]["example"] or node["io"]["output"]["example"], node["id"]
         for rule in node["rules"]:
-            assert rule.get("ref") or rule.get("explains"), (node["id"], rule)
+            assert rule.get("ref"), (node["id"], rule)
             assert rule["limits"], (node["id"], rule)
         for entry in node["prompts"] + node["rules"]:
             assert "text" not in entry and "resolved" not in entry, "Source text must not be pasted into flow.json"
@@ -42,7 +42,7 @@ def test_scenario_links_summaries_rules_and_prompt_variables(documents):
 
 def test_required_scenarios_and_trace_event_shapes(documents):
     _, scenarios = documents
-    assert {s["id"] for s in scenarios["scenarios"]} == {"rohan", "goa_anticipation", "cron_suggestion", "egress"}
+    assert {s["id"] for s in scenarios["scenarios"]} == {"rohan", "goa_anticipation", "topic_suggestion", "egress"}
     for scenario in scenarios["scenarios"]:
         assert scenario["evidence"]["kind"] == "offline reconstruction"
         assert all((build.ROOT / file).is_file() for file in scenario["evidence"]["sources"])
@@ -61,14 +61,18 @@ def test_checklist_prompt_and_rule_sources_are_present(documents):
     nodes = {n["id"]: n for n in flow["nodes"]}
     assert {"tm", "gate", "planner", "observer", "assistant", "profile", "dedupe", "critic", "predictor",
             "evaluator", "searchplanner", "report", "content_summary", "pushscore", "loops", "classifier",
-            "suggest_cleanup"} <= nodes.keys()
+            "suggest_topics", "suggest_catalog", "suggest_retrieval", "suggest_judge", "suggest_state",
+            "suggest_service", "suggest_chip", "suggest_accept"} <= nodes.keys()
     names = {entry["ref"].get("name") for _, entry in build.iter_refs(flow)}
-    assert {"INJECTION", "REF", "LIVE_SOURCE_NOTE", "_WRITE", "_ASK", "_WATCH", "_SUBJECT", "DEFAULTS",
-            "TOOL_PLANNER", "OBSERVER", "LOOP_INTENT", "REPLY_CLASSIFIER", "CLEANUP_SYSTEM", "CLEANUP_USER"} <= names
+    assert {"INJECTION", "REF", "LIVE_SOURCE_NOTE", "DEFAULTS", "CAPABILITY_SUGGESTER",
+            "TOOL_PLANNER", "OBSERVER", "LOOP_INTENT", "REPLY_CLASSIFIER"} <= names
     catalog_files = {p.relative_to(build.ROOT).as_posix() for p in (build.FLOW_DIR.parent / "harness/suggest/catalog").glob("*.json")}
     referenced_files = {entry["ref"]["file"] for _, entry in build.iter_refs(flow)}
     assert catalog_files <= referenced_files
-    assert "harness/suggest/neutral.json" in referenced_files
+    assert len(catalog_files) == 11
+    assert not {"harness/suggest/neutral.json", "harness/suggest/matcher.py",
+                "harness/suggest/cluster_prompts.py"} & referenced_files
+    assert not {"suggest_cleanup", "suggest_match", "suggest_embed"} & nodes.keys()
 
 
 def test_gate_examples_match_current_wrapper(documents):
@@ -134,15 +138,57 @@ def test_egress_card_and_approved_edit_match_boundaries(documents):
     assert captured == [{"query": "public hotels {{s1.text}}"}]
 
 
-def test_suggestion_copy_and_catalog_contract(documents):
-    from harness.suggest.catalog import combo_texts, load_catalog
+def test_suggestion_accept_and_catalog_contract(documents):
+    from harness.suggest.catalog import assemble_message, load_catalog
+    from harness.suggest.judge import Judge
 
-    story = next(s for s in documents[1]["scenarios"] if s["id"] == "cron_suggestion")
-    chip = next(s["io"]["output"]["suggestion"] for s in story["steps"] if s["title"] == "Chip arrives while chat is working")
-    catalog = {x["id"]: x for x in load_catalog()}
-    title, reason = combo_texts(catalog["web_search"], catalog["cron"])
-    assert (chip["title"], chip["reason"]) == (title, reason)
-    assert chip["capabilities"] == ["cron", "web_search"] and chip["source"] == "repeat"
+    story = next(s for s in documents[1]["scenarios"] if s["id"] == "topic_suggestion")
+    by_title = {s["title"]: s for s in story["steps"]}
+    chip = by_title["Chip arrives while chat is working"]["io"]["output"]["suggestion"]
+    assert chip["title"] == "Would you like me to set up a recurring briefing to keep you updated on Tesla's stock price?"
+    assert chip["reason"] == "Tesla stock price monitoring"
+    assert chip["capabilities"] == ["scheduled_tasks"] and chip["source"] == "topic"
+    catalog = load_catalog()
+    actual = assemble_message(catalog, chip["capabilities"], chip["agent_prompt"])
+    accepted = by_title["Accept assembles the Scheduled tasks skill"]["io"]["output"]
+    assert all(accepted[key] == value for key, value in actual.items())
+    assert not actual["executable"]
+    assert actual["message"].startswith("[Skill: Scheduled tasks]\n")
+    assert actual["message"].endswith("Task: " + chip["agent_prompt"])
+    assert by_title["Planned preview offers Copy"]["io"]["output"]["button"] == "Copy"
+
+    judge_step = by_title["Judge identifies a repeated monitoring need"]
+    class ReplayLLM:
+        def chat_json(self, messages):
+            return judge_step["io"]["output"]
+    inputs = judge_step["io"]["input"]
+    inputs = {**inputs, "capabilities": [c for c in catalog if c["id"] in inputs["capabilities"]]}
+    assert Judge(ReplayLLM()).run(inputs) == judge_step["io"]["output"]
+
+
+def test_scenario_topic_counts_match_counter(tmp_path, documents):
+    from harness.apps.store import PhoneStore
+    from harness.suggest.topics import TopicCounter
+    from harness.suggest.service import DEFAULTS
+
+    # Replay the scenario's topic transitions through the actual counter, with
+    # deterministic name embeddings as in test_suggest_topics.py.
+    vectors = {"Tesla stock": [1, 0, 0], "Tesla share price": [0.9, 0.1, 0],
+               "Goa trip": [0, 1, 0], "Weekend meals": [0, 0, 1]}
+    counter = TopicCounter(PhoneStore(tmp_path / "topics.db"),
+                           lambda texts, kind: [vectors[t] for t in texts])
+    story = next(s for s in documents[1]["scenarios"] if s["id"] == "topic_suggestion")
+    for step in story["steps"]:
+        if step["io"]["node"] != "suggest_topics":
+            continue
+        inp, expected = step["io"]["input"], step["io"]["output"]
+        actual = counter.observe(inp["topic_result"], inp.get("current_topic_name"))
+        assert actual == {k: expected[k] for k in ("topic", "count", "returning")}
+        due = actual["returning"] and actual["count"] >= DEFAULTS["suggest_topic_returns"]
+        assert due == expected["judge_called"]
+        if due:
+            counter.reset(actual["topic"])
+            assert counter.observe({"is_same_topic": True}, actual["topic"])["count"] == expected["stored_count_after_trigger"]
 
 
 def test_missing_ref_and_disappeared_placeholder_fail_loudly(documents):
