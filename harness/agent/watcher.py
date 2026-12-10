@@ -10,7 +10,7 @@ def on_incoming_message(store,llm,message,notify=lambda x:None):
     for loop in rows(store,"open_loops"):
         if loop.get("status")!="open" or loop.get("contact","").lower()!=str(message.get("contact","")).lower():continue
         try:
-            out=llm.chat_json([{"role":"system","content":REPLY_CLASSIFIER},{"role":"user","content":json.dumps({"intent":loop.get("intent",""),"sent":loop.get("sent_message",""),"reply":message.get("body","")},ensure_ascii=False)}])
+            out=llm.chat_json([{"role":"system","content":REPLY_CLASSIFIER},{"role":"user","content":json.dumps({"now":phone_clock.label(),"intent":loop.get("intent",""),"sent":loop.get("sent_message",""),"reply":message.get("body","")},ensure_ascii=False)}])
             outcome=out.get("outcome","unrelated").lower()
         except Exception:
             text=message.get("body","").lower();outcome="yes" if re.search(r"\b(yes|sure|i'm in|im in|okay|ok)\b",text) else "no" if re.search(r"\b(no|can't|cannot)\b",text) else "unrelated";out={"detail":message.get("body",""),"extracted":{}}

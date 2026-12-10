@@ -12,7 +12,7 @@ Current message: {user_query}
 Assistant reply: {assistant_response}
 Tools used this turn: {tools_used}
 User profile: {user_profile}
-Phone time: {now}
+Now: {now}
 Capabilities: {capability_cards}
 Declined combinations: {declined}
 Return JSON only: {{"pattern":"string","suggest":true|false,"capabilities":["id"],"user_msg":"string","agent_prompt":"string"}}. If suggest is false, capabilities is [] and user_msg and agent_prompt are empty.'''

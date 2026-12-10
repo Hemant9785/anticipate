@@ -8,7 +8,7 @@ def put(store,table,item):
     with store._conn() as c:c.execute(f"INSERT OR REPLACE INTO {table}(id,data) VALUES(?,?)",(item["id"],json.dumps(item,ensure_ascii=False)))
 def create_loop(store,llm,contact,sent,query,topic=""):
     from harness.agent.prompts_p2 import LOOP_INTENT
-    try:intent=llm.chat_json([{"role":"system","content":LOOP_INTENT},{"role":"user","content":json.dumps({"contact":contact,"message":sent.get("body","")},ensure_ascii=False)}]).get("intent","")
+    try:intent=llm.chat_json([{"role":"system","content":LOOP_INTENT},{"role":"user","content":json.dumps({"now":phone_clock.label(),"contact":contact,"message":sent.get("body","")},ensure_ascii=False)}]).get("intent","")
     except Exception:intent="a reply to: "+str(sent.get("body",""))[:100]
     item={"id":uuid.uuid4().hex,"kind":"awaiting_reply","contact":contact,"sent_message_id":sent.get("id"),"sent_message":sent.get("body",""),"intent":intent or ("a reply to: "+sent.get("body","")[:100]),"source_query":query,"topic":topic,"created_at":phone_clock.iso(),"follow_up_after_hours":24,"status":"open","nudged":False,"linked_artifact_hint":None}
     put(store,"open_loops",item);return item

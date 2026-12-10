@@ -82,7 +82,7 @@ class SuggestService:
                         "tools_used": list(tools_used),
                         "capabilities": cards, "user_profile": context.get("user_profile", ""),
                         "recent": recent[-settings["suggest_recent_messages"]:],
-                        "now": phone_clock.iso(), "declined": [m["key"] for m in self.muted()],
+                        "now": phone_clock.label(), "declined": [m["key"] for m in self.muted()],
                         "settings": settings}
             inputs = await asyncio.to_thread(prepare)
             before_call()

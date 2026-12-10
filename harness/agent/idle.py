@@ -86,7 +86,7 @@ class Evaluator:
     def __init__(self,llm):self.llm=llm
     def run(self,c,knowledge,history,profile):
         try:
-            p=Prompts.RESEARCH_VALUE_EVALUATION.format(existing_knowledge=json.dumps(knowledge)[:800],research_history=json.dumps(history[-10:])[:500],topic=c["topic"],topic_confidence=c.get("confidence",0),topic_reason=c.get("reason",""),topic_source="phase2_predictor",user_profile=profile[:500])
+            p=Prompts.RESEARCH_VALUE_EVALUATION.format(existing_knowledge=json.dumps(knowledge)[:800],research_history=json.dumps(history[-10:])[:500],topic=c["topic"],topic_confidence=c.get("confidence",0),topic_reason=c.get("reason",""),topic_source="phase2_predictor",user_profile=profile[:500])+"\nNow: "+phone_clock.label()
             return self.llm.chat_json([{"role":"user","content":p}])
         except Exception:return {}
 class PrefetchExecutor:

@@ -30,7 +30,7 @@ def main():
     ]
     for label, topic, recent, query, reply, tools, expected in probes:
         result = judge.run({"topic": topic, "followups": 2, "recent": recent, "user_query": query,
-            "assistant_response": reply, "tools_used": tools, "user_profile": "", "now": phone_clock.iso(), "capabilities": load_catalog(), "declined": []})
+            "assistant_response": reply, "tools_used": tools, "user_profile": "", "now": phone_clock.label(), "capabilities": load_catalog(), "declined": []})
         print(json.dumps({"probe": label, "expected": expected, "result": result}, ensure_ascii=False))
 
 

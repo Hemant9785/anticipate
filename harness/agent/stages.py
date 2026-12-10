@@ -3,6 +3,7 @@ import json
 import re
 import time
 from datetime import datetime
+from harness.clock import phone_clock
 
 from core.prompts import Prompts
 from .registry import REGISTRY
@@ -21,7 +22,7 @@ class TopicMonitor:
     def __init__(self,llm): self.llm=llm
     def run(self, query, current_topic="General", history="", topics=None, now=""):
         try:
-            prompt=Prompts.TOPIC_MONITOR.format(current_topic=current_topic,conversation_history=history[-1000:],existing_topics=", ".join(topics or []),new_message=query)+"\nPhone time: "+now
+            prompt=Prompts.TOPIC_MONITOR.format(current_topic=current_topic,conversation_history=history[-1000:],existing_topics=", ".join(topics or []),new_message=query)+"\nNow: "+phone_clock.label(now or None)
             return self.llm.chat_json([{"role":"user","content":prompt}])
         except Exception:
             return {"is_same_topic":True,"is_returning_topic":False,"new_topic":current_topic or query[:48],"reason":"Topic check fallback"}
@@ -58,7 +59,7 @@ class Gate:
                 from core.config import Config
                 from harness.agent.pipeline import _MemoryLLM
                 class MemoryView:
-                    def format_context_for_query(self,_query): return memory_content
+                    def format_context_for_query(self,_query): return memory_content+"\nNow: "+phone_clock.label(now or None)
                 agent=PlanningAgent(Config().agents.planning,_MemoryLLM(self.llm),MemoryView())
             verdict=agent.run(query)
             sufficient=verdict.get("memory_sufficient") is True
@@ -71,7 +72,7 @@ class ToolPlanner:
     def __init__(self,llm): self.llm=llm
     def run(self,query,memories,now,hints=None,reason=""):
         catalog=[{k:v for k,v in x.items() if k!="parameters"} | {"params":x["parameters"]} for x in REGISTRY.values()]
-        prompt=json.dumps({"now":now,"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False)[:3000],"tools":catalog},ensure_ascii=False)
+        prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,"hints":hints or [],"reason":str(reason)[:300],"memory":json.dumps(memories,ensure_ascii=False)[:3000],"tools":catalog},ensure_ascii=False)
         try: result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
         except Exception: result={"steps":[]}
         steps=result.get("steps",[]) if isinstance(result,dict) else []
@@ -161,6 +162,6 @@ class Executor:
 class Observer:
     def __init__(self,llm): self.llm=llm
     def run(self,query,results,now=""):
-        text=json.dumps({"now":now,"question":query,"results":json.dumps(results,ensure_ascii=False)[:6000]},ensure_ascii=False)
+        text=json.dumps({"now":phone_clock.label(now or None),"question":query,"results":json.dumps(results,ensure_ascii=False)[:6000]},ensure_ascii=False)
         try: return self.llm.chat_json([{"role":"system","content":OBSERVER},{"role":"user","content":text}])
         except Exception: return {"facts":[]}
