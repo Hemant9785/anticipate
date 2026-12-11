@@ -250,6 +250,27 @@ textarea{resize:vertical;min-height:72px}
 .note-item{padding:9px 0;border-top:1px solid var(--line2);font-size:13px}.note-item small{display:block;color:var(--ink3);margin-top:2px}
 
 /* toasts */
+/* Fixed suggestion; JS keeps its lower edge above the composer and overlapping toasts. */
+.suggestion-chip{position:fixed;left:12px;bottom:18px;width:min(360px,calc(100vw - 24px));z-index:10;overflow:auto;overscroll-behavior:contain;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow);animation:fade .18s ease-out;overflow-wrap:anywhere}
+.suggestion-chip.suggestion-obscured{visibility:hidden;pointer-events:none}
+.suggestion-chip h3{font-size:14px;font-weight:650;padding-right:30px;line-height:1.4}
+.suggestion-chip p{font-size:12.5px;line-height:1.5;color:var(--ink2);margin:6px 0 10px}
+.suggestion-close{position:absolute;right:8px;top:8px;border:0;border-radius:6px;background:var(--soft);color:var(--ink2);width:28px;height:28px;padding:0;font-size:20px;line-height:1}
+.suggestion-close:hover{background:var(--brand-soft)}
+.suggestion-tags,.suggestion-actions{display:flex;flex-wrap:wrap;gap:6px}
+.suggestion-tags .chip{max-width:100%;white-space:normal}
+.suggestion-actions{margin-top:10px}
+.suggestion-actions button{min-height:32px}
+.suggestion-preview{margin-top:12px}
+.suggestion-preview label{display:block;font-size:12px;font-weight:550;color:var(--ink2);margin-bottom:5px}
+.suggestion-preview textarea{min-height:120px;line-height:1.45}
+.suggestion-chip .suggestion-thanks{margin:0;padding-right:30px;color:var(--brand)}
+.muted-suggestions-card{margin-top:16px}
+.muted-suggestions-card>h3{font-size:14px}
+.muted-suggestions-card>p{line-height:1.5;margin:6px 0 10px}
+.muted-suggestion-row{align-items:center;flex-wrap:wrap}
+.muted-suggestion-row>div{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.muted-suggestion-row>button{flex:none}
 .toasts{position:fixed;right:20px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:50;align-items:flex-end}
 .toast{background:var(--brand);color:#fff;padding:10px 15px;border-radius:9px;box-shadow:0 5px 22px #0003;max-width:420px;animation:fade .15s}
 .toast.error{background:var(--bad)}.toast.success{background:#256e49}

@@ -1,0 +1,14 @@
+{
+  "id": "message_trigger",
+  "name": "Message trigger",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan assistance around incoming messages to support communication, coordination and timely attention to ongoing commitments.",
+  "ideas": [
+    "Define follow-up for relevant incoming messages",
+    "Plan updates from important conversations",
+    "Specify how messages could support coordination"
+  ],
+  "prompt_if_selected": "Read the request and any user-provided conversation context before writing. Ask for missing conversation scope, trigger conditions, intended action or exclusions. Prefer a few well-named rules. Write a clear specification for the user to confirm. Require showing the exact message and recipient and obtaining confirmation before any future sending. This capability is planned: never claim monitoring or a trigger is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

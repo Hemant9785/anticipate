@@ -1,0 +1,14 @@
+{
+  "id": "scheduled_tasks",
+  "name": "Scheduled tasks",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan recurring assistance that could reduce routine effort and support ongoing work, habits or goals at useful times.",
+  "ideas": [
+    "Define recurring briefings around ongoing interests",
+    "Plan regular reviews of goals and commitments",
+    "Specify routine preparation at chosen times"
+  ],
+  "prompt_if_selected": "Read the request and relevant existing plans before writing. Ask for missing goal, schedule, time zone, inputs or desired output. Prefer a few well-named tasks. Write a clear specification including timing, actions, delivery and how to stop it for the user to confirm. This capability is planned: never claim a task is set up or will run. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": true
+}

@@ -4,6 +4,7 @@
 检测用户消息是否切换了话题，是否返回之前讨论过的话题。
 """
 
+from harness.debug import recorder as debug
 from typing import Any, Dict, List, Optional
 
 from core.config import AgentModelConfig
@@ -221,7 +222,7 @@ class TopicMonitorAgent(BaseAgent):
         """
         if not history:
             return "No conversation history."
-        recent = history[-limit:] if len(history) > limit else history
+        recent = debug.truncate(history, 'TopicMonitorAgent._format_history: history[-limit:]', start=-limit, stop=None) if len(history) > limit else history
         return "\n".join([f"{msg.role}: {msg.content}" for msg in recent])
 
     def _format_existing_topics(

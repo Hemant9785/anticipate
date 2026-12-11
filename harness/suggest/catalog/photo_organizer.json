@@ -1,0 +1,14 @@
+{
+  "id": "photo_organizer",
+  "name": "Photo organizer",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan a useful organization for personal or work photos so meaningful collections are easier to browse, find and maintain.",
+  "ideas": [
+    "Group photos into purposeful collections",
+    "Plan a consistent naming and album structure",
+    "Define a review process for duplicates and clutter"
+  ],
+  "prompt_if_selected": "Read the request and inspect available photo metadata or user-provided examples before proposing changes. Ask for missing collection scope, organization goals and preservation preferences. Prefer a few well-named collections. Write a clear specification for the user to confirm, including review before moving or deleting originals. This capability is planned: never claim photos have been organized or that processing is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

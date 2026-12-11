@@ -7,7 +7,9 @@ ChromaDB 向量存储。
 - preferences: 用户偏好
 """
 
+from harness.debug import recorder as debug
 import uuid
+import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -43,6 +45,11 @@ class VectorStore:
             settings=ChromaSettings(anonymized_telemetry=False),
         )
 
+        identity = getattr(embedding_function, "memory_identity", None)
+        if identity:
+            self._open_embedding_space(identity, embedding_function)
+            return
+
         # 创建/获取集合
         collection_options = {"embedding_function": embedding_function} if embedding_function else {}
         self._knowledge = self.client.get_or_create_collection(
@@ -62,6 +69,71 @@ class VectorStore:
             metadata={"description": "用户偏好存储"},
             **collection_options,
         )
+
+    def _open_embedding_space(self, identity, embedding_function):
+        """Re-embed copies on a model change; retain every previous collection.
+
+        Legacy collections have unknown embedding provenance. Read their documents
+        without querying them, then publish a new space only after all copies succeed.
+        """
+        from pathlib import Path
+        from memory.json_storage import atomic_write_json, path_lock
+        manifest = Path(self.persist_dir) / "embedding_space.json"
+        kinds = ("knowledge", "conversations", "preferences")
+        with path_lock(manifest):
+            active = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+            if active.get("identity") == identity:
+                for kind in kinds:
+                    setattr(self, "_" + kind, self.client.get_collection(
+                        name=active["collections"][kind], embedding_function=embedding_function))
+                return
+            names = {kind: kind + "_" + uuid.uuid4().hex for kind in kinds}
+            for kind in kinds:
+                target = self.client.get_or_create_collection(name=names[kind], embedding_function=embedding_function)
+                source_name = active.get("collections", {}).get(kind, kind)
+                # get_or_create also handles a brand new store with no legacy space.
+                source = self.client.get_or_create_collection(name=source_name)
+                records = source.get(include=["documents", "metadatas"])
+                for offset in range(0, len(records["ids"]), 100):
+                    end = offset + 100
+                    target.upsert(ids=records["ids"][offset:end], documents=records["documents"][offset:end],
+                                  metadatas=[meta or {"type":kind} for meta in records["metadatas"][offset:end]])
+                setattr(self, "_" + kind, target)
+            atomic_write_json(manifest, {"identity":identity,"collections":names})
+
+    def context_records(self, collection: str) -> List[Dict[str, Any]]:
+        """Read complete candidates without embedding a query."""
+        data = getattr(self, "_" + collection).get(include=["documents", "metadatas"])
+        return [{"id": ident, "content": content, "metadata": meta or {}}
+                for ident, content, meta in zip(data["ids"], data["documents"], data["metadatas"])]
+
+    def rank_context(self, query: str, contents: List[str]) -> List[int]:
+        """Cosine rank with the same embedding function as the memory collections."""
+        import math
+        # Reuse embeddings of unchanged records across turns; discard stale entries.
+        embed = self._knowledge._embedding_function
+        previous = getattr(self, "_context_embeddings", {})
+        missing = list(dict.fromkeys(text for text in contents if text not in previous))
+        vectors = embed(input=[query] + missing)
+        if len(vectors) != len(missing) + 1:
+            raise ValueError("Incomplete context embeddings")
+        cached = {text: previous[text] for text in contents if text in previous}
+        cached.update(zip(missing, vectors[1:]))
+        target = vectors[0]
+        def unit(vector):
+            length = math.sqrt(sum(float(x) ** 2 for x in vector))
+            if not math.isfinite(length) or length == 0:
+                raise ValueError("Invalid context embedding")
+            return [float(x) / length for x in vector]
+        target = unit(target)
+        scores = []
+        for text in contents:
+            vector = unit(cached[text])
+            if len(vector) != len(target):
+                raise ValueError("Inconsistent context embedding dimensions")
+            scores.append(sum(a * b for a, b in zip(target, vector)))
+        self._context_embeddings = cached
+        return sorted(range(len(contents)), key=lambda i: -scores[i])
 
     # ==================== 查询方法 ====================
 
@@ -171,6 +243,7 @@ class VectorStore:
 
     # ==================== 写入方法 (仅供 MemoryUpdateAgent 调用) ====================
 
+    @debug.record_step('KnowledgeWrite', store='knowledge')
     def add_knowledge(
         self,
         doc_id: str,
@@ -196,6 +269,7 @@ class VectorStore:
             metadatas=[filtered_metadata],
         )
 
+    @debug.record_step('ConversationIndexWrite', store='conversations')
     def add_conversation(
         self,
         doc_id: str,
@@ -220,6 +294,19 @@ class VectorStore:
             metadatas=[filtered_metadata],
         )
 
+    def refresh_conversation(self, topic: str, content: str, metadata: Dict[str, Any]) -> None:
+        """Replace a topic's derived index only after its new embedding succeeds.
+
+        Old UUID-based vectors remain readable until that topic is next saved.
+        """
+        doc_id = "conversation_" + str(uuid.uuid5(uuid.NAMESPACE_URL, topic))
+        self.update(doc_id, content, {**metadata, "topic": topic, "type": "conversation"}, "conversations")
+        old = self._conversations.get(where={"topic": topic}, include=["metadatas"])
+        obsolete = [ident for ident in old["ids"] if ident != doc_id]
+        if obsolete:
+            self._conversations.delete(ids=obsolete)
+
+    @debug.record_step('PreferenceWrite', store='profile')
     def add_preference(
         self,
         doc_id: str,
@@ -244,6 +331,7 @@ class VectorStore:
             metadatas=[filtered_metadata],
         )
 
+    @debug.record_step("MemoryDelete")
     def delete(self, doc_id: str, collection: str) -> bool:
         """
         从指定集合中删除文档。
@@ -259,11 +347,13 @@ class VectorStore:
             col = self._get_collection(collection)
             if col:
                 col.delete(ids=[doc_id])
+                debug.handoff(debug.current_step.get(), "output", "store:"+collection, {"deleted":doc_id})
                 return True
         except Exception:
             pass
         return False
 
+    @debug.record_step('KnowledgeUpdate', store='knowledge')
     def update(
         self,
         doc_id: str,
@@ -274,7 +364,7 @@ class VectorStore:
         """
         更新文档。
 
-        由于 ChromaDB 不支持直接更新，采用删除+添加的方式。
+        Use Chroma upsert so embedding failure leaves the existing document intact.
 
         Args:
             doc_id: 文档 ID
@@ -285,29 +375,14 @@ class VectorStore:
         Returns:
             是否更新成功
         """
-        try:
-            col = self._get_collection(collection)
-            if col:
-                # 删除旧文档
-                try:
-                    col.delete(ids=[doc_id])
-                except Exception:
-                    pass
-
-                # 添加新文档
-                filtered_metadata = self._filter_metadata(metadata)
-                filtered_metadata["timestamp"] = datetime.now().isoformat()
-                filtered_metadata["updated"] = True
-
-                col.add(
-                    ids=[doc_id],
-                    documents=[content],
-                    metadatas=[filtered_metadata],
-                )
-                return True
-        except Exception:
-            pass
-        return False
+        col = self._get_collection(collection)
+        if col is None:
+            raise ValueError(f"Unknown collection: {collection}")
+        filtered_metadata = self._filter_metadata(metadata)
+        filtered_metadata["timestamp"] = datetime.now().isoformat()
+        filtered_metadata["updated"] = True
+        col.upsert(ids=[doc_id], documents=[content], metadatas=[filtered_metadata])
+        return True
 
     # ==================== 统计方法 ====================
 
@@ -351,7 +426,7 @@ class VectorStore:
             if isinstance(value, (str, int, float, bool)):
                 # 限制字符串长度以避免 ChromaDB 限制
                 if isinstance(value, str) and len(value) > 10000:
-                    filtered[key] = value[:10000]
+                    filtered[key] = debug.truncate(value, "Knowledge metadata: "+key, stop=10000)
                     filtered[f"{key}_truncated"] = True
                 else:
                     filtered[key] = value

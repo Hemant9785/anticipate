@@ -20,6 +20,8 @@ List of topics the user has previously discussed:
 
 User's new message: {new_message}
 
+A message that only refers back to the previous answer or asks to act on it stays on the current topic.
+
 Determine:
 1. Whether the user's new message is still about the current topic
 2. If not, whether it returns to a previously discussed topic
@@ -47,10 +49,12 @@ Relevant information from the memory system:
 Analyze and determine:
 1. Is the information in memory sufficient to answer the user's question?
 2. If not, what content needs to be searched?
+Set must_execute=true for an explicit action or a request for live state, even if memory can answer; false for a question memory alone answers.
 
 Output format (JSON):
 {{
     "memory_sufficient": true/false,
+    "must_execute": true/false,
     "reason": "Reasoning for the determination",
     "search_queries": ["search keyword 1", "search keyword 2"]
 }}
@@ -101,33 +105,28 @@ Output format (JSON):
 Return only JSON, no other text."""
 
     # ===== 用户画像提取 =====
-    PROFILE_EXTRACTION = """Analyze the following conversation and extract the user's personal information and characteristics.
+    PROFILE_EXTRACTION = """Extract only durable user profile changes supported by user statements.
 
+Current profile (inferred values marked):
+{current_profile}
 Conversation:
 {conversation}
 
-Extract the following user information from the conversation (if mentioned):
-
-Output format (JSON):
-{{
-    "role": "User's identity/occupation (e.g., student, engineer), null if unknown",
-    "age": "Inferred age or age range, null if unknown",
-    "location": "User's location, null if unknown",
-    "interests": ["Interests and hobbies expressed by the user"],
-    "goals": ["User's goals or needs"],
-    "challenges": ["Challenges or difficulties the user faces"],
-    "traits": ["User's personality traits"],
-    "communication_style": ["User's communication style characteristics"]
-}}
-
-Note: Only extract information that is explicitly mentioned or can be reasonably inferred from the conversation. Do not speculate. If a field cannot be determined from the conversation, set it to null or an empty list.
-
+Profile rules:
+- Most turns change nothing. A question or request is not evidence about the user, not even as inferred; record only what the user states about themselves as ongoing. Assistant text and summaries are context only.
+- Emit only actual changes against the current profile; omit semantic duplicates, retain meaningful qualifiers. Corrections/retractions need explicit user evidence; inferred never overrides confirmed (unmarked) values.
+- Include changed fields only, each under its own name. Strings: role, age, location. String lists: interests, goals, challenges, traits, communication_style. {{}} means no change.
+- Each field: {{"op":"append|replace|remove|clear","value":"string or list matching field","confidence":"confirmed|inferred","source":"supporting user quote"}}. confirmed = explicitly stated; inferred = uncertain.
+- append adds list entries; replace sets the entire field (preserve unrelated entries, consolidate synonyms); remove deletes matching values; clear empties it, omitting value.
 Return only JSON, no other text."""
 
-    # ===== 增量画像提取 =====
+    # Incremental profile extraction
     INCREMENTAL_PROFILE_EXTRACTION = """Based on the following conversation context and latest interaction, extract user profile information and update the summary.
 
 Topic: {topic}
+
+Current profile (inferred values marked):
+{current_profile}
 
 Historical summary:
 {running_summary}
@@ -136,20 +135,16 @@ Latest interaction:
 User: {user_query}
 Assistant: {assistant_response}
 
-Extract the following information:
+Profile rules:
+- Most turns change nothing. A question or request is not evidence about the user, not even as inferred; record only what the user states about themselves as ongoing. Assistant text and summaries are context only.
+- Emit only actual changes against the current profile; omit semantic duplicates, retain meaningful qualifiers. Corrections/retractions need explicit user evidence; inferred never overrides confirmed (unmarked) values.
+- Include changed fields only, each under its own name. Strings: role, age, location. String lists: interests, goals, challenges, traits, communication_style. {{}} means no change.
+- Each field: {{"op":"append|replace|remove|clear","value":"string or list matching field","confidence":"confirmed|inferred","source":"supporting user quote"}}. confirmed = explicitly stated; inferred = uncertain.
+- append adds list entries; replace sets the entire field (preserve unrelated entries, consolidate synonyms); remove deletes matching values; clear empties it, omitting value.
 
 Output format (JSON):
 {{
-    "profile_updates": {{
-        "role": "User's identity/occupation (e.g., student, engineer), null if no new info",
-        "age": "Inferred age or age range, null if no new info",
-        "location": "User's location, null if no new info",
-        "interests": ["Newly discovered interests from this interaction"],
-        "goals": ["Newly discovered goals or needs from this interaction"],
-        "challenges": ["Newly discovered challenges from this interaction"],
-        "traits": ["Newly discovered personality traits from this interaction"],
-        "communication_style": ["Newly discovered communication style from this interaction"]
-    }},
+    "profile_updates": {{}},
     "updated_summary": "Updated conversation summary (integrate historical summary + latest interaction highlights, keep under 200 words)",
     "key_info": ["Key information points from this interaction"],
     "user_sentiment": {{
@@ -189,13 +184,9 @@ Examples:
 - "My friend Alice works at Google" -> entity:"friend Alice", entity_type:"person", attributes:{{"company":"Google"}}, relationship:"friend"
 
 Notes:
-1. profile_updates should only include **newly discovered** information from this interaction; do not repeat information already in the historical summary
-2. updated_summary should retain key points from the historical summary while incorporating highlights from the latest interaction
-3. If the historical summary is empty, generate an initial summary based on the current interaction
-4. user_sentiment should be based on the emotional tone of the user's message, not the assistant's response
-5. extracted_facts should only include facts explicitly mentioned by the user; do not speculate
-6. If there are no new facts, extracted_facts should be an empty list
-7. Return only JSON, no other text"""
+- Merge summary highlights, or start a summary if none exists.
+- Sentiment reflects only the user's message; facts require explicit user statements (no new facts: []).
+Return only JSON, no other text"""
 
     # ===== 主动服务 =====
     MEMORY_CRITIC = """You are a knowledge validation expert. Perform a comprehensive analysis of the following memory content.

@@ -9,9 +9,10 @@ const APPS = { messages: 'Messages', calendar: 'Calendar', notes: 'Notes', alarm
 const state = {
   tab: 'messages', items: {}, sig: {}, settings: null, settingsLoading: null,
   session: localStorage.proactSession || (localStorage.proactSession = crypto.randomUUID()),
-  busy: false, renderSeq: 0, phoneOffset: 0,
+  busy: false, chatTurn: 0, renderSeq: 0, phoneOffset: 0,
   thread: null, mode: 'contact', drafts: {}, sys: {}, pendingMsgs: {}, read: JSON.parse(localStorage.proactRead || '{}'),
   mem: null, lastClock: 0,
+  suggestion: null, suggestionPreview: null, suggestionTimer: null, suggestionPending: false, mutedSeq: 0,
 };
 
 function esc(s = '') { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -47,6 +48,151 @@ const jsonView = (obj, label = 'JSON') => `<details class="json-view"><summary>$
 const chip = (t, kind = '') => `<span class="chip ${kind}">${esc(t)}</span>`;
 const initial = s => esc((s || '?').trim()[0]?.toUpperCase() || '?');
 const sameSig = (key, val) => { const s = JSON.stringify(val); if (state.sig[key] === s) return true; state.sig[key] = s; return false; };
+
+/* Accepted suggestions enter the normal chat path after review. */
+const capabilityName = id => String(id).split('_').join(' ');
+
+function positionSuggestion() {
+  const box = $('#capability-suggestion'); if (!box || box.classList.contains('hidden')) return;
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop || 0, height = viewport?.height || innerHeight;
+  const edge = top + height, width = viewport?.width || innerWidth;
+  const pane = $('.chat-pane')?.getBoundingClientRect();
+  const left = (viewport?.offsetLeft || 0) + 12;
+  const chipWidth = Math.max(0, Math.min(360, width - 24, (pane?.width || width) - 24));
+  let lowerEdge = edge - 18;
+  // Lift above the composer, including when the stacked mobile page is scrolled.
+  const composer = $('#chat-form')?.getBoundingClientRect();
+  if (composer && composer.bottom > top && composer.top < edge) lowerEdge = Math.min(lowerEdge, composer.top - 12);
+  const toasts = $('#toasts');
+  const notice = toasts?.getBoundingClientRect();
+  if (toasts?.childElementCount && notice && notice.left < left + chipWidth && notice.right > left) lowerEdge = Math.min(lowerEdge, notice.top - 12);
+  const available = lowerEdge - top - 12;
+  box.style.left = left + 'px'; box.style.width = chipWidth + 'px';
+  box.style.bottom = Math.max(18, innerHeight - lowerEdge) + 'px';
+  box.style.maxHeight = Math.max(0, available) + 'px';
+  // There may be no free space while scrolling past the composer or opening a keyboard.
+  box.classList.toggle('suggestion-obscured', available < 80);
+}
+
+function clearSuggestion(id) {
+  if (id !== undefined && state.suggestion?.id !== id) return;
+  clearTimeout(state.suggestionTimer); state.suggestionTimer = null;
+  state.suggestion = null; state.suggestionPreview = null; state.suggestionPending = false;
+  const box = $('#capability-suggestion'); if (!box) return;
+  const hadFocus = box.contains(document.activeElement);
+  box.classList.add('hidden'); box.classList.remove('suggestion-obscured'); box.removeAttribute('aria-busy'); box.innerHTML = '';
+  if (hadFocus) $('#chat-input')?.focus({ preventScroll: true });
+}
+
+function showSuggestion(suggestion) {
+  if (!suggestion || typeof suggestion.id !== 'string' || !suggestion.id || typeof suggestion.title !== 'string') return;
+  clearSuggestion();
+  const box = $('#capability-suggestion'); if (!box) return;
+  state.suggestion = { ...suggestion };
+  const names = Array.isArray(suggestion.capability_names) ? suggestion.capability_names.filter(name => typeof name === 'string') : [];
+  box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><h3>${esc(suggestion.title)}</h3><p>Because: ${esc(suggestion.reason)}</p><div class="suggestion-tags">${names.map(name => chip(name)).join('')}</div><div class="suggestion-actions"><button type="button" class="primary" data-suggestion-accept>Accept</button><button type="button" class="btn" data-suggestion-feedback="like" aria-label="Like suggestion"><span aria-hidden="true">&#128077;</span> Like</button><button type="button" class="btn" data-suggestion-feedback="dislike" aria-label="Dislike and mute this suggestion"><span aria-hidden="true">&#128078;</span> Dislike</button></div>`;
+  box.classList.remove('hidden'); positionSuggestion();
+}
+
+async function suggestionRequest(url, opts) {
+  const result = await api(url, { ...opts, signal: AbortSignal.timeout(10000) });
+  if (result?.ok !== true) throw Error(result?.error || 'Suggestion service unavailable');
+  return result;
+}
+
+function setSuggestionPending(pending) {
+  state.suggestionPending = pending;
+  const box = $('#capability-suggestion'); if (!box) return;
+  box.setAttribute('aria-busy', String(pending));
+  box.querySelectorAll('button:not([data-suggestion-close])').forEach(b => b.disabled = pending || (b.hasAttribute('data-suggestion-send') && state.busy));
+}
+
+async function acceptSuggestion() {
+  const suggestion = state.suggestion, box = $('#capability-suggestion');
+  if (!suggestion || !box || state.suggestionPending || state.suggestionPreview) return;
+  setSuggestionPending(true);
+  try {
+    const result = await suggestionRequest(`/api/suggestions/${encodeURIComponent(suggestion.id)}/accept`, { method: 'POST', body: JSON.stringify({ suggestion }) });
+    if (typeof result.message !== 'string' || typeof result.executable !== 'boolean') throw Error('Invalid suggestion response');
+    if (state.suggestion !== suggestion) return;
+    const hadFocus = box.contains(document.activeElement);
+    state.suggestionPreview = { message: result.message, executable: result.executable };
+    box.querySelector('.suggestion-actions')?.remove();
+    const panel = document.createElement('div'); panel.className = 'suggestion-preview';
+    panel.innerHTML = `<label for="suggestion-message">Review and edit the message</label><textarea id="suggestion-message" rows="6"></textarea>${result.executable ? '' : '<p id="suggestion-note">Not set up yet, copy this to use elsewhere.</p>'}<div class="suggestion-actions"><button type="button" class="primary" ${result.executable ? 'data-suggestion-send' : 'data-suggestion-copy'}>${result.executable ? 'Send to assistant' : 'Copy'}</button></div>`;
+    const input = panel.querySelector('textarea'); input.value = result.message;
+    if (!result.executable) input.setAttribute('aria-describedby', 'suggestion-note');
+    box.append(panel);
+    if (hadFocus) input.focus({ preventScroll: true });
+    positionSuggestion();
+  } catch (e) { toast('Could not accept suggestion: ' + (e.message || e), 'error'); }
+  finally { if (state.suggestion === suggestion) setSuggestionPending(false); }
+}
+
+async function useSuggestion(copy = false) {
+  const suggestion = state.suggestion, preview = state.suggestionPreview;
+  const input = $('#suggestion-message');
+  if (!suggestion || !preview || !input || state.suggestionPending) return;
+  const text = input.value.trim();
+  if (!text) { toast('Enter a message first', 'error'); input.focus(); return; }
+  if (!copy) {
+    if (!preview.executable || state.busy) return;
+    sendChat(text);
+    return;
+  }
+  setSuggestionPending(true);
+  try {
+    if (!navigator.clipboard?.writeText) throw Error('Clipboard unavailable; select and copy the message');
+    await navigator.clipboard.writeText(text);
+    toast('Message copied', 'success');
+  } catch (e) { toast('Could not copy suggestion: ' + (e.message || e), 'error'); }
+  finally { if (state.suggestion === suggestion) setSuggestionPending(false); }
+}
+
+async function sendSuggestionFeedback(value) {
+  const suggestion = state.suggestion, box = $('#capability-suggestion');
+  if (!suggestion || !box || state.suggestionPending || !['like', 'dislike'].includes(value)) return;
+  setSuggestionPending(true);
+  try {
+    await suggestionRequest(`/api/suggestions/${encodeURIComponent(suggestion.id)}/feedback`, { method: 'POST', body: JSON.stringify({ value, suggestion }) });
+    if (state.suggestion === suggestion) {
+      const hadFocus = box.contains(document.activeElement);
+      box.innerHTML = `<button type="button" class="suggestion-close" data-suggestion-close aria-label="Close suggestion">&#215;</button><p class="suggestion-thanks">${value === 'dislike' ? 'Got it, I will not suggest this again' : 'Thanks for the feedback!'}</p>`;
+      if (hadFocus) box.querySelector('[data-suggestion-close]')?.focus({ preventScroll: true });
+      positionSuggestion();
+      state.suggestionTimer = setTimeout(() => { if (state.suggestion === suggestion) clearSuggestion(); }, 2200);
+    }
+    if (value === 'dislike' && state.tab === 'settings') loadMutedSuggestions();
+  } catch (e) { toast('Could not save suggestion feedback: ' + (e.message || e), 'error'); }
+  finally {
+    if (state.suggestion === suggestion) {
+      setSuggestionPending(false);
+    }
+  }
+}
+
+$('#capability-suggestion')?.addEventListener('click', e => {
+  if (e.target.closest('[data-suggestion-close]')) { clearSuggestion(); return; }
+  if (e.target.closest('[data-suggestion-accept]')) acceptSuggestion();
+  if (e.target.closest('[data-suggestion-send]')) useSuggestion();
+  if (e.target.closest('[data-suggestion-copy]')) useSuggestion(true);
+  const button = e.target.closest('[data-suggestion-feedback]');
+  if (button) sendSuggestionFeedback(button.dataset.suggestionFeedback);
+});
+$('#capability-suggestion')?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); clearSuggestion(); } });
+window.addEventListener('resize', positionSuggestion);
+window.addEventListener('scroll', positionSuggestion, true);
+window.visualViewport?.addEventListener('resize', positionSuggestion);
+window.visualViewport?.addEventListener('scroll', positionSuggestion);
+if (typeof ResizeObserver !== 'undefined') {
+  const observer = new ResizeObserver(positionSuggestion);
+  ['#chat-form', '#toasts', '.chat-pane'].forEach(selector => { const node = $(selector); if (node) observer.observe(node); });
+}
+window.__demoSuggestion = (partial = {}) => {
+  const suggestion = { id: crypto.randomUUID().replace(/-/g, ''), key: 'calendar_manager+scheduled_tasks', title: 'Would you like a daily schedule briefing?', reason: 'You keep checking your upcoming calendar events.', capabilities: ['calendar_manager', 'scheduled_tasks'], capability_names: ['Calendar manager', 'Scheduled tasks'], agent_prompt: 'Prepare a specification for a daily briefing of my upcoming calendar events. Ask me what time and which days I want it, and explain what needs to be set up.', source: 'topic', topic: 'Daily schedule', ...partial };
+  showSuggestion(suggestion); return suggestion;
+};
 
 /* ================= 2. dates ================= */
 const nowPhone = () => new Date(Date.now() + state.phoneOffset);
@@ -110,7 +256,7 @@ async function jsonDialog(title, obj) {
 const FIELDS = {
   messages: [
     { k: 'contact', l: 'Contact', req: 1, ph: 'e.g. Rohan' },
-    { k: 'direction', l: 'Direction', t: 'select', o: [['incoming', 'Incoming (from contact)'], ['outgoing', 'Outgoing (from Asha)']] },
+    { k: 'direction', l: 'Direction', t: 'select', o: [['incoming', 'Incoming (from contact)'], ['outgoing', 'Outgoing (from you)']] },
     { k: 'body', l: 'Message', t: 'textarea', req: 1, wide: 1 },
     { k: 'timestamp', l: 'Sent at', t: 'datetime-local', wide: 1 },
   ],
@@ -294,7 +440,7 @@ function drawMessages(p, items) {
 function bubbleHtml(x, contact) {
   const out = x.direction === 'outgoing', fromAgent = out && x.source === 'agent';
   const sys = (state.sys[x.id] || []).map(s => `<div class="sysline ${s.kind || ''}">${esc(s.text)}${s.goto ? `<button data-act="goto" data-tab="${s.goto}">View</button>` : ''}</div>`).join('');
-  return `<div class="bubble-row ${out ? 'out' : 'in'}" data-id="${esc(x.id)}"><div class="bubble">${esc(x.body)}</div><div class="bubble-meta"><span>${esc(fmtDateTime(x.timestamp))}</span>${out ? `<span>· ${fromAgent ? 'Assistant' : 'Asha'}</span>` : ''}${fromAgent ? `<button data-act="quick-reply" title="Answer as ${esc(contact)}">Reply as ${esc(contact)}</button>` : ''}<button class="more" data-act="bubble-menu" data-id="${esc(x.id)}" aria-haspopup="menu" aria-label="Message options">&#8943;</button></div></div>${sys}`;
+  return `<div class="bubble-row ${out ? 'out' : 'in'}" data-id="${esc(x.id)}"><div class="bubble">${esc(x.body)}</div><div class="bubble-meta"><span>${esc(fmtDateTime(x.timestamp))}</span>${out ? `<span>· ${fromAgent ? 'Assistant' : 'You'}</span>` : ''}${fromAgent ? `<button data-act="quick-reply" title="Answer as ${esc(contact)}">Reply as ${esc(contact)}</button>` : ''}<button class="more" data-act="bubble-menu" data-id="${esc(x.id)}" aria-haspopup="menu" aria-label="Message options">&#8943;</button></div></div>${sys}`;
 }
 function threadBody(list, contact) {
   let html = '', lastDay = '';
@@ -320,7 +466,7 @@ function drawThread(p, items) {
   }
   p.dataset.view = 'thread:' + contact;
   p.classList.add('flush');
-  p.innerHTML = `<div class="thread-wrap fade-in"><div class="thread-head"><button class="btn" data-act="back" aria-label="Back to all chats">&#8249; Chats</button><span class="avatar">${initial(contact)}</span><h2>${esc(contact)}</h2><button class="btn" data-act="thread-menu" aria-haspopup="menu" aria-label="Conversation options">&#8943;</button></div><div class="thread" id="thread" tabindex="0" aria-label="Conversation with ${esc(contact)}">${threadBody(list, contact)}</div><form class="compose-box" id="compose"><div class="seg" role="group" aria-label="Who is speaking"><button type="button" data-mode="contact" aria-pressed="${state.mode === 'contact'}">Reply as ${esc(contact)}</button><button type="button" data-mode="asha" aria-pressed="${state.mode === 'asha'}">Send as Asha</button></div><div class="compose-row"><textarea id="compose-input" rows="2" aria-label="Message"></textarea><button class="primary" id="compose-send">Send</button></div><div class="compose-hint" id="compose-hint"></div></form></div>`;
+  p.innerHTML = `<div class="thread-wrap fade-in"><div class="thread-head"><button class="btn" data-act="back" aria-label="Back to all chats">&#8249; Chats</button><span class="avatar">${initial(contact)}</span><h2>${esc(contact)}</h2><button class="btn" data-act="thread-menu" aria-haspopup="menu" aria-label="Conversation options">&#8943;</button></div><div class="thread" id="thread" tabindex="0" aria-label="Conversation with ${esc(contact)}">${threadBody(list, contact)}</div><form class="compose-box" id="compose"><div class="seg" role="group" aria-label="Who is speaking"><button type="button" data-mode="contact" aria-pressed="${state.mode === 'contact'}">Reply as ${esc(contact)}</button><button type="button" data-mode="asha" aria-pressed="${state.mode === 'asha'}">Send as yourself</button></div><div class="compose-row"><textarea id="compose-input" rows="2" aria-label="Message"></textarea><button class="primary" id="compose-send">Send</button></div><div class="compose-hint" id="compose-hint"></div></form></div>`;
   const ta = $('#compose-input'); ta.value = state.drafts[contact] || '';
   syncCompose();
   const th = $('#thread'); th.scrollTop = th.scrollHeight;
@@ -329,8 +475,8 @@ function syncCompose() {
   const c = state.thread; if (!c || !$('#compose')) return;
   $$('#compose [data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === state.mode));
   const ta = $('#compose-input');
-  ta.placeholder = state.mode === 'contact' ? `Type what ${c} replies…` : `Type a message to ${c} as Asha…`;
-  $('#compose-hint').textContent = state.mode === 'contact' ? `Delivered as an incoming message from ${c}. The agent's reply watcher will check it against open loops.` : `Sent as a plain outgoing message from Asha. No open loop is created.`;
+  ta.placeholder = state.mode === 'contact' ? `Type what ${c} replies…` : `Type a message to ${c} as yourself…`;
+  $('#compose-hint').textContent = state.mode === 'contact' ? `Delivered as an incoming message from ${c}. The agent's reply watcher will check it against open loops.` : `Sent as a plain outgoing message from you. No open loop is created.`;
 }
 
 /* Build the inline "Agent noticed" lines from the response of send-incoming-message. */
@@ -398,7 +544,7 @@ Object.assign(actions, {
     const contacts = [...groupThreads(state.items.messages || []).keys()];
     await openDialog({
       title: 'New conversation', submit: 'Send',
-      content: `<div class="form-grid"><label class="wide">Contact<input name="contact" required list="contact-opts" placeholder="e.g. Rohan"><datalist id="contact-opts">${contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="wide">Message<textarea name="body" required></textarea></label><label class="wide">Who is sending?<select name="mode"><option value="contact">The contact (incoming message — triggers the agent watcher)</option><option value="asha">Asha (plain outgoing message)</option></select></label></div>`,
+      content: `<div class="form-grid"><label class="wide">Contact<input name="contact" required list="contact-opts" placeholder="e.g. Rohan"><datalist id="contact-opts">${contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="wide">Message<textarea name="body" required></textarea></label><label class="wide">Who is sending?<select name="mode"><option value="contact">The contact (incoming message — triggers the agent watcher)</option><option value="asha">You (plain outgoing message)</option></select></label></div>`,
       onSubmit: async fd => {
         const contact = fd.get('contact').trim(), body = fd.get('body').trim();
         if (fd.get('mode') === 'contact') { const r = await post('/api/phone/send-incoming-message', { contact, body }); noteWatcher(r.item, r); }
@@ -451,19 +597,31 @@ Object.assign(actions, {
 });
 
 const KIND = { calendar_event: 'Calendar event', note: 'Note', reminder: 'Reminder', message_draft: 'Message draft' };
+function proposalDetails(item) {
+  if (item.kind !== 'calendar_event') return kvList(item.payload);
+  const payload = item.payload || {}, missing = !payload.date || !payload.start_time;
+  return (missing ? '<p class="muted small">Fill in the date and start time before adding this event.</p>' : '') + kvList({ ...payload, date: payload.date || 'Not specified', start_time: payload.start_time || 'Not specified', end_time: payload.end_time || 'Not specified (optional)' });
+}
 async function renderProposed(p, seq) {
   if (!state.proposed) p.innerHTML = skeleton();
   const d = await api('/api/proposed'); if (stale(seq)) return; state.proposed = d.items; updateProposedBadge(d.items);
   const rank = { proposed: 0, accepted: 1, dismissed: 2 }, items = [...d.items].sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
   const st = { proposed: 'warn', accepted: 'good', dismissed: '' };
-  p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Proposed <span class="muted small">${d.items.filter(x => x.status === 'proposed').length} waiting</span></h2></div>${items.length ? items.map(x => `<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${esc(x.summary)}</h3><div style="margin:6px 0">${chip(KIND[x.kind] || x.kind)} ${chip(x.status, st[x.status] || '')} <small class="muted">${esc(fmtDateTime(x.created_at))}</small></div></div>${x.status === 'proposed' ? `<div class="row-actions"><button class="primary" data-act="prop" data-do="accept" data-id="${x.id}">${x.kind === 'message_draft' ? 'Review &amp; send' : 'Add'}</button><button data-act="prop" data-do="edit" data-id="${x.id}">Edit</button><button data-act="prop" data-do="dismiss" data-id="${x.id}">Dismiss</button></div>` : ''}</div>${kvList(x.payload)}</article>`).join('') : emptyState('&#128161;', 'Nothing proposed yet', 'When a contact replies to a message the agent sent, its suggestions are staged here for you to approve.')}</div>`;
+  p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Proposed <span class="muted small">${d.items.filter(x => x.status === 'proposed').length} waiting</span></h2></div>${items.length ? items.map(x => `<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3>${esc(x.summary)}</h3><div style="margin:6px 0">${chip(KIND[x.kind] || x.kind)} ${chip(x.status, st[x.status] || '')} <small class="muted">${esc(fmtDateTime(x.created_at))}</small></div></div>${x.status === 'proposed' ? `<div class="row-actions"><button class="primary" data-act="prop" data-do="accept" data-id="${x.id}">${x.kind === 'message_draft' ? 'Review &amp; send' : 'Add'}</button><button data-act="prop" data-do="edit" data-id="${x.id}">Edit</button><button data-act="prop" data-do="dismiss" data-id="${x.id}">Dismiss</button></div>` : ''}</div>${proposalDetails(x)}</article>`).join('') : emptyState('&#128161;', 'Nothing proposed yet', 'When a contact replies to a message the agent sent, its suggestions are staged here for you to approve.')}</div>`;
 }
 function updateProposedBadge(items) { const n = items.filter(x => x.status === 'proposed').length, el = $('#proposed-count'); el.textContent = n; el.classList.toggle('hidden', !n); }
 async function proposalAction(id, act, btn) {
   const item = (state.proposed || []).find(x => x.id === id) || (await api('/api/proposed')).items.find(x => x.id === id); if (!item) return;
   let data = {};
-  if (act === 'edit') { const payload = await jsonDialog('Edit proposal', item.payload); if (!payload) return; data.payload = payload; }
+  if (act === 'edit' || (act === 'accept' && item.kind === 'calendar_event' && (!item.payload.date || !item.payload.start_time))) {
+    const payload = item.kind === 'calendar_event'
+      ? await openDialog({ title: 'Event details', submit: 'Save', content: `<div class="form-grid">${FIELDS.calendar.map(f => fieldHtml({ ...f, def: '' }, item.payload)).join('')}</div>` })
+      : await jsonDialog('Edit proposal', item.payload);
+    if (!payload) return;
+    data.payload = item.kind === 'calendar_event' ? { ...item.payload, ...payload } : payload;
+  }
   await busy(btn, async () => {
+    if (act === 'accept' && data.payload) await post(`/api/proposed/${id}/edit`, data);
     const r = await post(`/api/proposed/${id}/${act}`, data);
     if (r.requires_confirmation) {
       if (!await confirmDialog('Send this message?', `To ${r.payload.to}: "${r.payload.body}"`, 'Send', false)) return;
@@ -594,17 +752,48 @@ function afterClear(scopes) {
   if (has('memory')) state.mem = null;
   if (has('agent_state') || phone) state.idle = null;
   if (has('chat')) resetChat();
+  if (has('agent_state')) { clearSuggestion(); state.mutedSeq++; }
   $('#panel').dataset.view = '';
   refresh(); loadProposedBadge();
+  if (has('agent_state') && state.tab !== 'settings') loadMutedSuggestions();
 }
+
+async function loadMutedSuggestions() {
+  const seq = ++state.mutedSeq, list = $('#muted-suggestions-list');
+  if (list) { list.setAttribute('aria-busy', 'true'); list.innerHTML = '<p class="muted small">Loading muted suggestions…</p>'; }
+  try {
+    const result = await suggestionRequest('/api/suggestions/muted');
+    if (!Array.isArray(result.items)) throw Error('Invalid muted suggestions response');
+    if (seq !== state.mutedSeq || !list?.isConnected) return;
+    const items = result.items.filter(item => item && typeof item.key === 'string' && item.key);
+    list.innerHTML = items.length ? items.map(item => `<div class="row muted-suggestion-row"><div><h3>${esc(item.title || item.key)}</h3><small>${esc(item.key.split('+').map(capabilityName).join(' + '))}${item.muted_at ? ' · Muted ' + esc(fmtDateTime(item.muted_at)) : ''}</small></div><button type="button" class="btn" data-act="unmute-suggestion" data-key="${esc(item.key)}" aria-label="Unmute ${esc(item.title || item.key)}">Unmute</button></div>`).join('') : '<p class="muted small">No muted suggestions.</p>';
+  } catch (e) {
+    if (seq !== state.mutedSeq) return;
+    if (list?.isConnected) list.innerHTML = '<p class="muted small">Muted suggestions are unavailable. <button type="button" class="btn" data-act="reload-muted-suggestions">Retry</button></p>';
+    toast('Could not load muted suggestions: ' + (e.message || e), 'error');
+  } finally { if (seq === state.mutedSeq && list?.isConnected) list.removeAttribute('aria-busy'); }
+}
+actions['reload-muted-suggestions'] = () => loadMutedSuggestions();
+actions['unmute-suggestion'] = b => busy(b, async () => {
+  const key = b.dataset.key; if (!key) return;
+  await suggestionRequest('/api/suggestions/muted/' + encodeURIComponent(key), { method: 'DELETE' });
+  toast('Suggestion unmuted', 'success');
+  await loadMutedSuggestions();
+});
 
 async function renderSettings(p, seq) {
   const s = state.settings;
   p.innerHTML = `<div class="fade-in"><div class="panel-title"><h2>Settings</h2></div><div id="settings-top">${s ? '' : skeleton()}</div><div class="sub-title">Data</div><p class="muted small" style="margin:0 0 10px">Clear test data between experiments. Each button asks for confirmation first.</p><div class="data-grid">${DATA_ACTIONS.map(a => `<div class="data-card ${a.big ? 'big' : ''}"><b>${esc(a.label)}</b><p>${esc(a.desc)}</p><button class="${a.id === 'phone_seed' ? 'secondary' : 'btn danger'}" data-act="data" data-id="${a.id}">${a.id === 'phone_seed' ? 'Reset to seed' : a.big ? 'Clear everything…' : 'Clear…'}</button></div>`).join('')}</div></div>`;
+  const mutedCard = document.createElement('section');
+  mutedCard.id = 'muted-suggestions-card'; mutedCard.className = 'card muted-suggestions-card';
+  mutedCard.setAttribute('aria-labelledby', 'muted-suggestions-title');
+  mutedCard.innerHTML = '<h3 id="muted-suggestions-title">Muted suggestions</h3><p class="muted small">Disliked combinations stay muted until you unmute them.</p><div id="muted-suggestions-list" aria-live="polite"></div>';
+  $('#settings-top')?.after(mutedCard);
+  loadMutedSuggestions();
   const fill = st => {
     if (stale(seq) || !$('#settings-top')) return;
     const ok = st.status.reachable && st.status.model_available;
-    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
+    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="debug_trace" ${st.debug_trace !== false ? 'checked' : ''}> Record debug runs</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic follow-ups before suggesting<input name="suggest_topic_followups" type="number" min="1" step="1" required value="${esc(st.suggest_topic_followups ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
   };
   if (s) fill(s); loadSettings().then(fill).catch(e => { $('#settings-top') && ($('#settings-top').innerHTML = `<div class="warning">${esc(e.message)}</div>`); });
 }
@@ -619,6 +808,8 @@ actions['fetch-models'] = b => busy(b, async () => {
 $('#panel').addEventListener('submit', async e => {
   if (e.target.id !== 'settings-form') return; e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target)); d.temperature = Number(d.temperature); d.num_ctx = Number(d.num_ctx); d.auto_approve_write_self = e.target.elements.auto_approve_write_self.checked;
+  d.debug_trace = e.target.elements.debug_trace.checked; d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_followups = Number(d.suggest_topic_followups); d.suggest_top_k = Number(d.suggest_top_k);
+  if (!Number.isInteger(d.suggest_topic_followups) || d.suggest_topic_followups < 1 || !Number.isInteger(d.suggest_top_k) || d.suggest_top_k < 1 || d.suggest_top_k > 10) return toast('Use whole numbers: topic follow-ups at least 1, capabilities from 1 to 10', 'error');
   await busy(e.target.querySelector('.primary'), async () => { const out = await put('/api/settings', d); state.settings = { ...state.settings, ...out }; toast('Settings saved', 'success'); status(out.status); });
 });
 $('#retry-ollama').onclick = e => busy(e.currentTarget, async () => { const s = await loadSettings(true); toast(s.status.warning || 'Ollama connected', s.status.reachable ? 'success' : 'error'); });
@@ -640,25 +831,34 @@ function renderMd(text) {
 }
 const traceBtn = n => `<button class="trace-link">Agent trace · ${n} stages</button>`;
 function scrollChat() { const m = $('#messages'); m.scrollTop = m.scrollHeight; }
-function addMessage(role, content, trace) {
+function addMessage(role, content, trace, runId) {
   const d = document.createElement('div'); d.className = 'message ' + role;
   d.innerHTML = (role === 'assistant' ? renderMd(content) : esc(content)) + (trace ? traceBtn(trace.length) : '');
-  if (trace) d.querySelector('.trace-link').onclick = () => showTrace(trace);
+  if (trace) d.querySelector('.trace-link').onclick = () => showTrace(trace, runId);
   $('#messages').append(d); scrollChat(); return d;
 }
-function resetChat() { state.session = localStorage.proactSession = crypto.randomUUID(); $('#messages').innerHTML = ''; $('#trace-drawer').classList.add('hidden'); }
-function showTrace(trace) {
+function resetChat() { clearSuggestion(); state.session = localStorage.proactSession = crypto.randomUUID(); $('#messages').innerHTML = ''; $('#trace-drawer').classList.add('hidden'); }
+function showTrace(trace, runId) {
   const d = $('#trace-drawer');
   d.innerHTML = `<div class="panel-title"><h2>Agent trace</h2><button class="quiet" data-close-trace>Close</button></div>${trace.map(t => `<details class="trace-event" open><summary>${esc(t.stage)} · ${t.ms} ms · ${t.llm_calls} LLM calls</summary><b>Input</b><pre>${esc(JSON.stringify(t.input, null, 2))}</pre><b>Output</b><pre>${esc(JSON.stringify(t.output, null, 2))}</pre></details>`).join('')}`;
-  d.classList.remove('hidden'); d.querySelector('[data-close-trace]').onclick = () => d.classList.add('hidden');
+  if (runId) { const link = document.createElement('a'); link.href = '/debug#' + encodeURIComponent(runId); link.textContent = 'Open this run in Debug'; d.prepend(link); }
+    d.classList.remove('hidden'); d.querySelector('[data-close-trace]').onclick = () => d.classList.add('hidden');
 }
 const working = stage => `<div class="working"><span class="dots"><i></i><i></i><i></i></span><span>${stage ? 'Working · ' + esc(stage) : 'Thinking…'}</span></div>`;
 
 async function sendChat(text) {
   if (state.busy) return; state.busy = true;
+  clearSuggestion();
+  const suggestionSession = state.session, chatTurn = ++state.chatTurn;
+  let replied = false;
+  const releaseChat = () => {
+    if (chatTurn !== state.chatTurn) return;
+    state.busy = false; setSuggestionPending(state.suggestionPending);
+    $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin');
+  };
   addMessage('user', text); $('#chat-input').value = ''; $('#chat-send').disabled = true; $('#chat-send').classList.add('spin');
-  const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [];
-  const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace); };
+  const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [], runId = null;
+  const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace, runId); };
   try {
     const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, session_id: state.session }) });
     if (!r.ok) throw Error((await r.json().catch(() => ({}))).detail || r.statusText);
@@ -669,15 +869,18 @@ async function sendChat(text) {
       for (const packet of packets) {
         const line = packet.split('\n').find(x => x.startsWith('data: ')); if (!line) continue;
         const e = JSON.parse(line.slice(6));
-        if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace); }
+        if (state.session === suggestionSession && chatTurn === state.chatTurn) {
+          if (e.type === 'suggestion') showSuggestion(e.suggestion);
+        }
+        if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace, runId); }
         if (e.type === 'confirmation') renderConfirmation(assistant, e);
-        if (e.type === 'final') { trace = e.trace; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
-        if (e.type === 'error') assistant.innerHTML = `<span style="color:var(--bad)">Error: ${esc(e.error)}</span>`;
+        if (e.type === 'final') { runId = e.debug_run_id; replied = true; releaseChat(); trace = e.trace || []; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
+        if (e.type === 'error' && !replied) assistant.innerHTML = `<span style="color:var(--bad)">Error: ${esc(e.error)}</span>`;
         scrollChat();
       }
     }
-  } catch (e) { assistant.innerHTML = `<span style="color:var(--bad)">Could not reach the assistant: ${esc(e.message)}</span>`; }
-  finally { state.busy = false; $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin'); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
+  } catch (e) { if (!replied) assistant.innerHTML = `<span style="color:var(--bad)">Could not reach the assistant: ${esc(e.message)}</span>`; }
+  finally { releaseChat(); state.mem = null; state.loops = state.proposed = null; refresh(); loadProposedBadge(); pollNotifications(); }
 }
 function renderConfirmation(node, e) {
   node.innerHTML = `Action needs approval<div class="confirm-card"><strong>${esc(e.card.tool)} · ${esc(e.card.kind)}</strong>${kvList(e.card.args) || ''}${jsonView(e.card.args, 'arguments JSON')}<div class="confirm-actions"><button class="primary" data-confirm="approve">Approve</button><button class="secondary" data-confirm="edit">Edit</button><button class="secondary" data-confirm="reject">Reject</button></div></div>`;
@@ -755,7 +958,7 @@ async function init() {
   $$('#tabs [data-tab]').forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === state.tab); b.tabIndex = b.dataset.tab === state.tab ? 0 : -1; });
   renderTab();                                                           // never wait on /api/settings (slow)
   loadSettings().then(() => { if (state.tab === 'settings') refresh(); }).catch(e => toast('Settings: ' + e.message, 'error'));
-  api('/api/history/' + state.session).then(h => { for (const m of h.messages || []) addMessage(m.role, m.content, m.trace); }).catch(fail);
+  api('/api/history/' + state.session).then(h => { for (const m of h.messages || []) addMessage(m.role, m.content, m.trace, m.debug_run_id); }).catch(fail);
   refreshClock(); setInterval(refreshClock, 2500);
   setInterval(() => loadSettings(true).catch(() => { }), 60000);
   loadProposedBadge();

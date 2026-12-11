@@ -4,6 +4,7 @@
 评估信息价值和打断成本。
 """
 
+from harness.debug import recorder as debug
 from typing import Any, Dict, List
 
 from core.config import AgentModelConfig
@@ -63,7 +64,7 @@ class PushScoreAgent(BaseAgent):
             report_topic=report_topic,
             report_summary=report_summary,
             user_interests=", ".join(user_interests) if user_interests else "Unknown",
-            current_context=current_context[:500] if current_context else "None",
+            current_context=debug.truncate(current_context, 'PushScoreAgent.run: current_context[:500]', start=None, stop=500) if current_context else "None",
             seconds_since_last_interaction=seconds_since_last_interaction,
             recent_interaction_count=recent_interaction_count,
         )

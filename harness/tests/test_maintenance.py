@@ -111,3 +111,31 @@ def test_fresh_start_forgets_recent_turns_used_by_the_predictor(tmp_path):
     clear_data(["fresh"],store,FakeMem(tmp_path))
     with store._conn() as c:
         assert c.execute("SELECT COUNT(*) FROM meta WHERE key='recent_turns'").fetchone()[0]==0
+
+
+def test_fresh_start_clears_all_suggestion_state(tmp_path):
+    from harness.clock import phone_clock
+    from harness.suggest.state import SuggestState, TABLES
+
+    store = make(tmp_path)
+    state = SuggestState(store)
+    suggestion = {"id": "s1", "key": "calendar+cron", "title": "Schedule briefing"}
+    from harness.suggest.topics import TopicCounter
+    topics = TopicCounter(store, lambda texts, kind: [[1, 0] for _ in texts])
+    topics.observe({"new_topic": "Schedule"})
+    state.note_shown(suggestion)
+    state.record_feedback(suggestion, "dislike")
+    state.tick()
+    from datetime import datetime  # compare with a tolerance: two clock reads can straddle a second boundary
+    muted_at = datetime.fromisoformat(state.list_muted()[0]["muted_at"])
+    assert abs((phone_clock.now() - muted_at).total_seconds()) < 5
+
+    out = clear_data(["fresh"], store)
+
+    assert all(out["cleared"]["agent_state"][table] == 1 for table in TABLES)
+    assert all(count(store, table) == 0 for table in TABLES)
+    assert state.recent_log() == {"suggestions": [], "clusters": [], "feedback": []}
+    assert state.list_muted() == []
+    assert count(store, "suggest_topics") == 0
+    assert state.allowed("calendar+cron")
+    assert store.list("messages")["items"]

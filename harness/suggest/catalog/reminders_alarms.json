@@ -1,0 +1,21 @@
+{
+  "id": "reminders_alarms",
+  "name": "Reminders and alarms",
+  "status": "available",
+  "tools": [
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete"
+  ],
+  "short_desc": "Support daily habits, deadlines and personal goals with timely reminders and alarms that fit your routine.",
+  "ideas": [
+    "Remember tasks at useful moments",
+    "Support routines with clear time cues",
+    "Review and simplify existing reminders and alarms"
+  ],
+  "prompt_if_selected": "Read existing reminders and alarms before creating or deleting anything. Ask for missing task, date, time or repeat details; resolve relative timing with phone time. Choose reminders for due tasks and alarms for time cues. Prefer a few well-named items and avoid duplicates. Confirm the intended item before deleting it. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

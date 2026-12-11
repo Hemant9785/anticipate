@@ -1,4 +1,5 @@
 """Offline regressions for review findings 4, 6, 7, 5 and prompt contracts."""
+from harness.tests.planning_helpers import decisions
 import asyncio
 import json
 import threading
@@ -13,7 +14,7 @@ from harness.agent.egress import private_overlap
 from harness.agent.idle import IdlePipeline, Predictor, Prefilter, PrefetchExecutor, Queue
 from harness.agent.llm import LLMCoordinator, OllamaLLM
 from harness.agent.pipeline import AgentPipeline, _MemoryLLM
-from harness.agent.stages import Gate, Observer, ToolPlanner, TopicMonitor
+from harness.agent.stages import Gate, Observer, ToolPlanner, AppPlanner, TopicMonitor
 from harness.apps.store import PhoneStore
 from harness.clock import phone_clock
 from memory.memory_system import MemorySystem
@@ -34,11 +35,18 @@ def reactive(monkeypatch, tmp_path, source="notes_get", literal=False, target="w
     monkeypatch.setattr(TopicMonitor, "run", lambda *a: {})
     monkeypatch.setattr(Gate, "run", lambda *a: {"answerable":False})
     monkeypatch.setattr(Observer, "run", lambda *a: {"facts":[]})
-    args = {"query":SECRET if literal else "{{s1.text}}"} if target=="web_search" else {"to":"Rohan","body":"{{s1.text}}"}
-    steps = [{"id":"s1","tool":source,"args":{"query":"public source"} if source=="web_search" else {}},
-             {"id":"s2","tool":target,"args":args,"depends_on":["s1"]},
-             {"id":"s3","tool":"calendar_get_events","args":{},"depends_on":["s2"]}]
-    monkeypatch.setattr(ToolPlanner, "run", lambda *a: {"steps":steps})
+    from harness.agent.registry import REGISTRY
+    steps = [{"tool":source,"args":{"query":"public source"} if source=="web_search" else {}},
+             {"tool":target,"args":{}}, {"tool":"calendar_get_events","args":{}}]
+    monkeypatch.setattr(ToolPlanner, "run", decisions([
+        {"app":REGISTRY[step["tool"]]["app"],"action":REGISTRY[step["tool"]]["action"],"request":str(i)} for i,step in enumerate(steps)]))
+    def app_plan(self,query,memories,now,request,results,*rest):
+        step=dict(steps[int(request["request"])])
+        if int(request["request"])==1:
+            value=SECRET if literal else results[0]["text"]
+            step["args"]={"query":value} if target=="web_search" else {"to":"Rohan","body":value}
+        return {"calls":[step],"question":""}
+    monkeypatch.setattr(AppPlanner,"run",app_plan)
     llm = SimpleNamespace(chat=lambda *a, **k: "Done")
     pipe = AgentPipeline(llm, PhoneStore(tmp_path/"phone.db"), lambda:{}, memory=SimpleNamespace())
     pipe._write_memory = lambda *a: {}
@@ -100,7 +108,7 @@ def test_outward_card_has_private_provenance(monkeypatch,tmp_path):
 
 def test_private_calendar_read_then_answer_has_no_confirmation(monkeypatch,tmp_path):
     pipe,called=reactive(monkeypatch,tmp_path)
-    monkeypatch.setattr(ToolPlanner,"run",lambda *a:{"steps":[{"id":"s1","tool":"calendar_get_events","args":{}}]})
+    monkeypatch.setattr(ToolPlanner,"run",decisions([{"app":"calendar","action":"read","request":"2"}]))
     async def unexpected(card):pytest.fail("Local read requested confirmation")
     result=asyncio.run(pipe.run("Read my calendar",request_confirmation=unexpected))
     assert called==["calendar"] and result["answer"]=="Done"
@@ -418,9 +426,9 @@ def test_new_prompts_use_system_instructions_and_user_data():
         assert isinstance(json.loads(messages[1]["content"]),dict)
 
 
-def test_refs_resolve_leaf_inside_nested_output_and_report_missing():
+def test_refs_require_exact_nested_path_and_report_missing():
     from harness.agent.stages import substitute_refs
     outputs={"s1":{"ok":True,"items":[{"title":"Salary","body":"offer 38 lakh"}]}}
     missing=[]
-    assert substitute_refs({"query":"{{s1.body}}"},outputs,missing)=={"query":"offer 38 lakh"} and not missing
+    assert substitute_refs({"query":"{{s1.items.0.body}}"},outputs,missing)=={"query":"offer 38 lakh"} and not missing
     assert substitute_refs({"query":"{{s1.nothing_here}}"},outputs,missing)=={"query":""} and missing==["{{s1.nothing_here}}"]

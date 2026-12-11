@@ -1,4 +1,5 @@
 """Phase 2 event hooks configured by the local server."""
+from harness.debug import recorder as debug
 from harness.agent.loops import create_loop,rows,put
 from harness.agent.watcher import on_incoming_message as watch
 
@@ -18,7 +19,7 @@ def on_turn_end(*args, **kwargs):
                 row=db.execute("SELECT value FROM meta WHERE key='recent_turns'").fetchone()
                 turns=__import__("json").loads(row[0]) if row else []
                 turns.append(turn)
-                db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('recent_turns',?)",(__import__("json").dumps(turns[-20:],ensure_ascii=False),))
+                db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('recent_turns',?)",(__import__("json").dumps(debug.truncate(turns, 'on_turn_end: turns[-20:]', start=-20, stop=None),ensure_ascii=False),))
     except Exception:pass
     if not _store:return None
     try:
@@ -26,9 +27,9 @@ def on_turn_end(*args, **kwargs):
             if stage.get("stage")=="Executor":
                 step=stage.get("input",{}).get("step",{});result=stage.get("output",{})
                 if step.get("tool")=="messages_send" and result.get("ok"):
-                    item=result.get("item",{});create_loop(_store,_llm,item.get("contact",step.get("args",{}).get("to","")),item,query,kwargs.get("topic",""))
-                    if _memory:
-                        try:_memory.add_facts([{"entity":item.get("contact","contact"),"entity_type":"person","attributes":{"waiting_for_reply_to":item.get("body","")[:160]}}],source_topic="Open loops")
+                    item=result.get("item",{});loop=create_loop(_store,_llm,item.get("contact",step.get("args",{}).get("to","")),item,query,kwargs.get("topic",""))
+                    if _memory and loop:
+                        try:_memory.add_facts([{"entity":item.get("contact","contact"),"entity_type":"person","attributes":{"waiting_for_reply_to":debug.truncate(item.get("body",""), 'on_turn_end: item.get("body","")[:160]', start=None, stop=160)}}],source_topic="Open loops")
                         except Exception:pass
     except Exception:pass
     return None

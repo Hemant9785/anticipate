@@ -19,6 +19,26 @@ Run local tests with `python -m pytest harness/tests -q`. An optional short live
 
 The vector store has one minimal optional embedding-function hook so the existing collections can use Ollama `/api/embed`. If the embedding model is not installed or unreachable, Chroma falls back to its default embedding function. Install dependencies from the repository root because the harness imports the existing ProAct packages.
 
+## Capability suggestions
+
+A suggest-only sidecar stores new topics at count 0 and counts every later message on that topic, including consecutive same-topic messages and existing topics named as new. Returning names resolve by embedding similarity. Same-topic counting uses the topic captured before this turn saves its conversation. At `suggest_topic_followups` (default 2), the count resets to 0: three consecutive messages trigger the first judge. Retrieval unions `suggest_top_k` capabilities (default 4), `always_include` cards and every capability declaring a tool used this turn. The main assistant never receives the catalog.
+
+The normal harness replies first. The UI displays `final` and enables input immediately; the server saves the session and releases the chat coordinator before judging. Embedding and judge work runs in threads. The optional `suggestion` event follows on the same stream, then `done`. A newer message drops pending old suggestions and prevents queued judge calls from starting; old stream cleanup cannot change a newer turn's input state. Judge failures leave the reply and session saving unaffected.
+
+The catalog index caches at `harness/data/suggest_index.json`, keyed by catalog hash and embedding model. The judge receives earlier topic user messages, profile, current query, completed assistant reply (capped by `suggest_reply_max_chars`, default 4000), tools used this turn, phone time, retrieved cards and declined combinations. Several questions about one subject establish a need even if they differ. The judge offers help beyond the completed reply and tools, building on their work. It produces the chip's offer, "Because" reason and a standalone factual task. There are no text cues or scenario-specific matching rules.
+
+Accept previews assembled skill instructions and task text. Available capabilities can be sent as an ordinary chat message through the existing Gate, ToolPlanner, ActionGate and egress checks. Planned capabilities offer Copy with a note that they are not set up. Accept records a like; nothing executes in the accept route.
+
+Likes shorten cooldowns; dislikes mute the exact capability combination until Settings un-mutes it. The judge sees tools already used, so no withdrawal event is needed. Fresh start, agent-state clearing, phone-data clearing and `/api/reset` clear all suggestion state. `suggest_enabled` defaults to true. Numeric limits, cooldown and text caps are settings available through `/api/settings`.
+
+- `POST /api/suggestions/{id}/accept` accepts optional `{"suggestion":{...}}`, returning `ok`, `message`, `executable`, capability metadata and `note`.
+- `POST /api/suggestions/{id}/feedback` takes `{"value":"like"|"dislike","suggestion":{...}}` and returns `{"ok":true}`.
+- `GET /api/suggestions/muted` returns `{"ok":true,"items":[...]}`.
+- `DELETE /api/suggestions/muted/{key}` un-mutes a URL-encoded sorted combination key.
+- `GET /api/suggestions/log` returns recent suggestions and feedback.
+
+Add capabilities using the declarative schema and interfaces in `harness/suggest/REDESIGN.md`. Run `python harness/scripts/smoke_judge.py` manually for live generic probes; pytest uses fakes and needs no Ollama. Judge quality needs live evaluation; structural validation cannot establish the usefulness of a suggestion.
+
 ## Phase 2: idle prediction and follow-up loops
 
 The idle pipeline resumes persisted work first. When capacity remains, Memory Critic and Topic Predictor produce candidates, the rule prefilter validates them, and the evaluator scores and enqueues them. A separate drain claims the highest-score pending item (oldest first for ties), runs read-only prefetch/report generation, scores delivery, and records push/queue/drop. Reports, turns, queue entries, and deliveries are persisted in `harness/data/phone.db`.

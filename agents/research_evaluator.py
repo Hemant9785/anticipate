@@ -4,6 +4,7 @@
 评估候选研究主题是否值得执行搜索。
 """
 
+from harness.debug import recorder as debug
 from typing import Any, Dict, List
 
 from core.config import AgentModelConfig
@@ -70,7 +71,7 @@ class ResearchValueEvaluator(BaseAgent):
         """
         # 格式化历史调研（用于去重判断）
         research_history_text = (
-            "\n".join([f"- {t}" for t in research_history[-10:]])
+            "\n".join([f"- {t}" for t in debug.truncate(research_history, 'ResearchValueEvaluator.evaluate: research_history[-10:]', start=-10, stop=None)])
             if research_history
             else "No research history"
         )

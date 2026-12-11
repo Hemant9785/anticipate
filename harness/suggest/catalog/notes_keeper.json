@@ -1,0 +1,18 @@
+{
+  "id": "notes_keeper",
+  "name": "Notes keeper",
+  "status": "available",
+  "tools": [
+    "notes_get",
+    "notes_create",
+    "notes_delete"
+  ],
+  "short_desc": "Keep useful information, work knowledge and personal plans in clear private notes that are easy to find and maintain.",
+  "ideas": [
+    "Collect related information into useful notes",
+    "Turn scattered plans into clear next steps",
+    "Review saved knowledge and remove outdated notes"
+  ],
+  "prompt_if_selected": "Read relevant existing notes before creating or deleting anything. Ask about missing purpose, content or organization details. Prefer a few well-named notes with concise, useful structure; avoid duplicating saved material. Confirm which note the user means before deleting it. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

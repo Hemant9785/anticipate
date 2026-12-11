@@ -1,0 +1,51 @@
+{
+  "scenarios": [{
+    "id": "calendar_sample", "label": "Read today's calendar", "desc": "Illustrative UI fixture with four stages. Planner and executor are omitted; I/O values are examples, while prompts and rules are extracted from source.",
+    "memory": {
+      "sections": [["facts", "People & facts"], ["pending", "Pending actions"], ["summary", "Current conversation"]],
+      "initial": {"facts": [{"id": "profile", "text": "Asha lives in Bengaluru and prefers concise answers."}], "pending": [], "summary": [{"id": "topic", "text": "No active calendar conversation."}]}
+    },
+    "steps": [
+      {
+        "title": "A new calendar question", "plain": "Asha asks for today's events. TopicMonitor starts a calendar topic. No edge is active yet.",
+        "active_nodes": ["tm"], "active_edges": [], "token": "User question",
+        "io": {"node": "tm", "input": {"query": "What's on my calendar today?", "current_topic": "General"}, "output": {"is_same_topic": false, "is_returning_topic": false, "new_topic": "Today's calendar"}},
+        "prompt_vars": {"tm": {"current_topic": "General", "conversation_history": "No earlier messages.", "existing_topics": "Goa trip, Work", "new_message": "What's on my calendar today?"}},
+        "memory_delta": {"add": [{"section": "summary", "id": "topic", "text": "Asha wants today's calendar events."}], "remove": []}, "llm_calls_so_far": 1
+      },
+      {
+        "title": "Memory cannot answer a live calendar question", "plain": "Gate sees the saved profile, but needs a current calendar read. A stored reminder is not a live event listing.",
+        "active_nodes": ["gate"], "active_edges": [["tm", "gate"], ["sqlite", "gate"]], "token": "Question + fresh memory",
+        "io": {"node": "gate", "input": {"user_query": "What's on my calendar today?", "memories": [{"id": "profile", "content": "Asha lives in Bengaluru."}]}, "output": {"memory_sufficient": false, "answerable": false, "reason": "Phone calendar is a live source."}},
+        "prompt_vars": {"gate": {"user_query": "What's on my calendar today?", "memory_content": "Asha lives in Bengaluru. Phone apps are live sources whose current contents are not stored in memory."}},
+        "memory_delta": {"add": [{"section": "pending", "id": "calendar-read", "text": "Read today's calendar (sample)."}], "remove": []}, "llm_calls_so_far": 2,
+        "note": "The live-source note is a fixed string appended to planning context."
+      },
+      {
+        "title": "Classify the proposed read", "plain": "The omitted planner selects calendar.list. ActionGate classifies it as a read, so no confirmation is needed.",
+        "active_nodes": ["actiongate"], "active_edges": [["gate", "actiongate"]], "token": "calendar.list",
+        "io": {"node": "actiongate", "input": {"tool": "calendar.list"}, "output": {"kind": "read", "requires_confirmation": false}},
+        "prompt_vars": {}, "memory_delta": {"add": [], "remove": []}, "llm_calls_so_far": 2,
+        "note": "Registry kind + auto_approve determine confirmation. This step makes no model call."
+      },
+      {
+        "title": "The read is ready", "plain": "This pause has no active edges and no recorded I/O. The UI keeps those absences explicit instead of inventing values.",
+        "active_nodes": ["actiongate"], "active_edges": [], "token": "",
+        "prompt_vars": {}, "memory_delta": {"add": [], "remove": [{"section": "pending", "id": "calendar-read"}]}, "llm_calls_so_far": 2,
+        "note": "No additional permission decision or model call."
+      },
+      {
+        "title": "Answer from the live result", "plain": "The omitted executor returns a 10:00 design review. Assistant combines the result and profile into a short answer.",
+        "active_nodes": ["assistant"], "active_edges": [["actiongate", "assistant"], ["sqlite", "assistant"]], "token": "Today's events",
+        "io": {"node": "assistant", "input": {"events": [{"title": "Design review <sample>", "start": "10:00"}], "timezone": "Asia/Kolkata"}, "output": {"reply": "You have a design review at 10:00 today."}},
+        "prompt_vars": {"assistant": {"user_profile": "Asha; Bengaluru; concise answers.", "relevant_memories": "Calendar tool: Design review <sample> at 10:00. Literal data: {do_not_substitute}. HTML stays text: <b>sample</b>.", "user_query": "What's on my calendar today?"}},
+        "memory_delta": {"add": [{"section": "summary", "id": "answer", "text": "Answered: design review at 10:00 (live calendar read)."}], "remove": []}, "llm_calls_so_far": 3
+      },
+      {
+        "title": "The sample turn is complete", "plain": "The answer is visible and the pending read has been removed. Prev and Restart reconstruct earlier memory exactly.",
+        "active_nodes": [], "active_edges": [], "token": "",
+        "prompt_vars": {}, "memory_delta": {"add": [], "remove": []}, "llm_calls_so_far": 3
+      }
+    ]
+  }]
+}

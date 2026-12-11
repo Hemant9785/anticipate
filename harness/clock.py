@@ -15,6 +15,13 @@ class PhoneClock:
     def iso(self):
         return self.now().isoformat(timespec="seconds")
 
+    def label(self, value=None):
+        """The one date form shown to models: weekday included, so relative days need no arithmetic."""
+        now = datetime.fromisoformat(value) if value else self.now()
+        offset = now.strftime("%z")
+        zone = f" (UTC{offset[:3]}:{offset[3:]})" if offset else ""
+        return f"{now:%A}, {now.day} {now:%B %Y}, {now:%H:%M}{zone}"
+
     def get(self):
         return {"phone_time": self.iso(), "offset_seconds": int(self._offset.total_seconds()), "is_mocked": self._offset.total_seconds() != 0}
 

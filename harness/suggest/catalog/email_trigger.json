@@ -1,0 +1,14 @@
+{
+  "id": "email_trigger",
+  "name": "Email trigger",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan assistance that responds to relevant incoming email so important work and personal follow-ups can receive consistent attention.",
+  "ideas": [
+    "Specify follow-up for relevant incoming mail",
+    "Plan summaries of important email updates",
+    "Define how email could inform ongoing work"
+  ],
+  "prompt_if_selected": "Read the request and any user-provided email context before writing. Ask for missing account scope, triggering conditions, intended action or exclusions. Prefer a few well-named rules. Write a clear specification for the user to confirm, including access, privacy boundaries and review before any outgoing message. This capability is planned: never claim email access or a trigger is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

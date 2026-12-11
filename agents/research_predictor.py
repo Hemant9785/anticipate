@@ -4,6 +4,7 @@
 基于用户画像和近期交互记录，预测用户可能需要的研究主题。
 """
 
+from harness.debug import recorder as debug
 from typing import Any, Dict, List
 
 from core.config import AgentModelConfig
@@ -64,7 +65,7 @@ class ResearchTopicPredictor(BaseAgent):
         """
         # 格式化历史调研主题
         research_history_text = (
-            "\n".join([f"- {t}" for t in research_history[-10:]])
+            "\n".join([f"- {t}" for t in debug.truncate(research_history, 'ResearchTopicPredictor.run: research_history[-10:]', start=-10, stop=None)])
             if research_history
             else "No research history"
         )

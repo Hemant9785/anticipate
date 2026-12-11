@@ -4,6 +4,7 @@
 提供统一的记忆访问接口，封装底层存储细节。
 """
 
+from harness.debug import recorder as debug
 import json
 from datetime import datetime
 from pathlib import Path
@@ -116,8 +117,10 @@ class MemorySystem:
             items.append(self._result_to_knowledge_item(result, record or {}))
         return items
 
-    def search_active_knowledge(self, query: str, n_results: int = 5) -> List[Dict[str, Any]]:
+    def search_active_knowledge(self, query: Optional[str], n_results: Optional[int] = 5) -> List[Dict[str, Any]]:
         """Raw hits filtered by the SQLite ACTIVE index and retrieval visibility.
+
+        A null query reads all visible records without invoking embeddings.
 
         The harness supplies _retrieval_clock so original formatted context and raw
         metadata hits use the same mock time. Other callers use the current time.
@@ -125,7 +128,10 @@ class MemorySystem:
         clock = getattr(self, "_retrieval_clock", lambda: datetime.now().astimezone())
         now = clock()
         hits = []
-        for result in self._vector_store.search_knowledge(query, n_results * 2):
+        raw = (self._vector_store.context_records("knowledge")
+               if query is None and hasattr(self._vector_store, "context_records")
+               else self._vector_store.search_knowledge(query, (n_results or 12) * 2))
+        for result in raw:
             ident = result.get("id")
             if ident:
                 record = self._knowledge_index.get_by_id(ident)
@@ -142,7 +148,7 @@ class MemorySystem:
                 except (ValueError, TypeError):
                     continue
             hits.append(result)
-            if len(hits) >= n_results: break
+            if n_results is not None and len(hits) >= n_results: break
         return hits
 
     def search_conversations(
@@ -163,9 +169,13 @@ class MemorySystem:
         results = self._vector_store.search_conversations(query, n_results)
 
         conversations = []
+        seen_topics = set()
         for r in results:
             metadata = r.get("metadata", {})
             topic = metadata.get("topic", "")
+            if topic and topic in seen_topics:
+                continue
+            seen_topics.add(topic)
             if topic and topic in self._conversations:
                 conversations.append(self._conversations[topic])
             else:
@@ -201,7 +211,7 @@ class MemorySystem:
             key=lambda x: x.updated_at,
             reverse=True,
         )
-        return [c.topic for c in sorted_convs[:limit]]
+        return [c.topic for c in debug.truncate(sorted_convs, 'MemorySystem.get_recent_topics: sorted_convs[:limit]', start=None, stop=limit)]
 
     def get_all_topics(self) -> List[str]:
         """
@@ -252,7 +262,7 @@ class MemorySystem:
         Returns:
             相似的知识条目列表
         """
-        results = self._vector_store.search_knowledge(content[:2000], 5)
+        results = self._vector_store.search_knowledge(debug.truncate(content, 'MemorySystem.find_similar_knowledge: content[:2000]', start=None, stop=2000), 5)
 
         items = []
         for r in results:
@@ -262,31 +272,18 @@ class MemorySystem:
 
         return items
 
+    def retrieve_context(self, query: str) -> List[Dict[str, Any]]:
+        from memory.context import retrieve_context
+        return retrieve_context(self, query)
+
     def format_context_for_query(self, query: str) -> str:
-        """
-        为回复生成格式化上下文。
+        from memory.context import render_context
+        return render_context(self.retrieve_context(query)) or "No relevant memory available"
 
-        结合用户事实、知识库、历史对话、用户偏好。
-        自动检测时间相关查询并补充时序信息。
-
-        Args:
-            query: 用户查询
-
-        Returns:
-            格式化的上下文文本
-        """
+    def temporal_context_for_query(self, query: str) -> Optional[str]:
+        # Preserve the original timestamp-window retrieval for existing callers.
         import re
-
-        sections = []
         is_sentiment_query = bool(re.search(r"sentiment", query, re.IGNORECASE))
-
-        # 全量提供用户事实信息（情感查询仅依赖时间窗口上下文，跳过 facts）
-        if not is_sentiment_query:
-            facts_text = self.format_facts_for_prompt()
-            if facts_text:
-                sections.append(f"User-mentioned facts:\n{facts_text}")
-
-        # 检测是否为时间相关查询
         time_match = re.search(
             r"(?:around|at|during|about)\s*['\"]?(\d{4}-\d{2}-\d{2}[\sT]\d{2}:\d{2})",
             query,
@@ -300,43 +297,12 @@ class MemorySystem:
                 timestamp,
                 window_minutes=2 if is_sentiment_query else 10,
                 user_only=is_sentiment_query,
-                max_content_len=300 if is_sentiment_query else 100,
+                max_content_len=None,
             )
             if time_context:
-                sections.append(time_context)
+                return time_context
 
-        # 情感查询：仅返回时序上下文，跳过 knowledge/conversations/preferences
-        if is_sentiment_query:
-            return "\n\n".join(sections) if sections else "No relevant memory available"
-
-        # 搜索相关知识
-        knowledge = self.search_knowledge(query, 3)
-        if knowledge:
-            knowledge_text = "\n".join([
-                f"- {k.summary or k.content[:200]}"
-                for k in knowledge
-            ])
-            sections.append(f"Relevant knowledge:\n{knowledge_text}")
-
-        # 搜索相关对话
-        conversations = self.search_conversations(query, 2)
-        if conversations:
-            conv_text = "\n".join([
-                f"- [{c.topic}] {c.summary[:150] if c.summary else 'No summary'}"
-                for c in conversations
-            ])
-            sections.append(f"Relevant conversations:\n{conv_text}")
-
-        # 搜索用户偏好
-        preferences = self._vector_store.search_preferences(query, 3)
-        if preferences:
-            pref_text = "\n".join([
-                f"- {p.get('content', '')}"
-                for p in preferences
-            ])
-            sections.append(f"User preferences:\n{pref_text}")
-
-        return "\n\n".join(sections) if sections else "No relevant memory available"
+        return None
 
     def _get_temporal_context(
         self,
@@ -400,12 +366,13 @@ class MemorySystem:
                     sentiment_info += f", intensity: {msg.sentiment_score}"
                 sentiment_info += "]"
             marker = ">>>" if abs(msg_dt - target_dt) == closest_delta else "   "
-            lines.append(f"{marker} [{time_str}] {msg.role}: {msg.content[:max_content_len]}{'...' if len(msg.content) > max_content_len else ''}{sentiment_info}")
+            lines.append(f"{marker} [{time_str}] {msg.role}: {debug.truncate(msg.content, 'MemorySystem._get_temporal_context: msg.content[:max_content_len]', start=None, stop=max_content_len)}{'...' if max_content_len is not None and len(msg.content) > max_content_len else ''}{sentiment_info}")
 
         return "\n".join(lines)
 
     # ==================== 更新接口 ====================
 
+    @debug.record_step('MemoryUpdate')
     def submit_update(self, request: MemoryUpdateRequest) -> MemoryUpdateResult:
         """
         提交记忆更新请求。
@@ -506,8 +473,6 @@ class MemorySystem:
         Returns:
             是否合并成功
         """
-        import uuid
-
         if topic not in self._conversations:
             return False
 
@@ -545,15 +510,8 @@ class MemorySystem:
             ))
 
         # 添加到向量库
-        doc_id = str(uuid.uuid4())
-        summary_text = extraction_data.get("summary", "") if extraction_data else ""
-        self._vector_store.add_conversation(
-            doc_id=doc_id,
-            content=summary_text or f"关于{topic}的后续对话",
-            metadata={"topic": topic, "is_merge": True},
-        )
-
         self._save_conversations()
+        self._refresh_conversation_vector(conv)
         return True
 
     def _simple_update(self, request: MemoryUpdateRequest) -> MemoryUpdateResult:
@@ -720,6 +678,7 @@ class MemorySystem:
             conv.user_preferences = list(set(conv.user_preferences + user_preferences))
 
         self._save_conversations()
+        self._refresh_conversation_vector(conv)
 
     # ==================== 时序查询接口 ====================
 
@@ -918,8 +877,6 @@ class MemorySystem:
             messages: 消息列表
             extraction_data: 提取的信息（summary, key_info, user_preferences等）
         """
-        import uuid
-
         extraction_data = extraction_data or {}
 
         if topic in self._conversations:
@@ -947,14 +904,21 @@ class MemorySystem:
             self._conversations[topic] = conv
 
         # 添加到向量库
-        doc_id = str(uuid.uuid4())
-        self._vector_store.add_conversation(
-            doc_id=doc_id,
-            content=extraction_data.get("summary", f"关于{topic}的对话"),
-            metadata={"topic": topic},
-        )
-
         self._save_conversations()
+        self._refresh_conversation_vector(conv)
+
+    def _refresh_conversation_vector(self, conv: Conversation) -> None:
+        # Index the current summary plus all structured details. With no summary,
+        # messages supply searchable content instead of a topic-only placeholder.
+        parts = [conv.topic, conv.summary or conv.running_summary]
+        parts.extend(conv.key_info)
+        parts.extend(conv.user_preferences)
+        if not (conv.summary or conv.running_summary):
+            parts.extend(f"{m.role}: {m.content}" for m in conv.messages)
+        self._vector_store.refresh_conversation(
+            conv.topic, "\n".join(p for p in parts if p),
+            {"message_count": len(conv.messages), "updated_at": conv.updated_at},
+        )
 
     def _result_to_knowledge_item(
         self,
@@ -998,6 +962,7 @@ class MemorySystem:
 
     # ==================== 用户事实相关方法 ====================
 
+    @debug.record_step('FactWrite', store='facts')
     def add_facts(self, facts_data: List[Dict[str, Any]], source_topic: str = "") -> int:
         """
         批量添加用户事实。
@@ -1009,29 +974,10 @@ class MemorySystem:
         Returns:
             添加的事实数量
         """
-        # Merge name variants such as "Goa" and "Goa trip" into one entity.
-        # Exact normalization remains owned by FactStore; this adds a narrow
-        # token-subset check before handing each fact to the original writer.
-        count = 0
-        for item in facts_data:
-            if not isinstance(item, dict):
-                continue
-            entity = str(item.get("entity", "")).strip()
-            if not entity:
-                continue
-            words = set(self._fact_store._normalize_entity_name(entity).split())
-            target = entity
-            if words:
-                for existing in self._fact_store.get_all_facts():
-                    existing_words = set(self._fact_store._normalize_entity_name(existing.entity).split())
-                    same_type = str(getattr(existing, "entity_type", "")) == str(item.get("entity_type", ""))
-                    if existing_words and (words == existing_words or ((words <= existing_words or existing_words <= words) and same_type)):
-                        target = existing.entity
-                        break
-            merged = dict(item)
-            merged["entity"] = target
-            count += self._fact_store.add_facts_from_extraction([merged], source_topic)
-        return count
+        # A shared word, type, relationship or date is not an entity identifier.
+        # Exact names remain backward compatible; semantic aliases must be resolved
+        # by the extractor to the same canonical entity, never guessed here.
+        return self._fact_store.add_facts_from_extraction(facts_data, source_topic)
 
     def get_all_facts(self) -> List[UserFact]:
         """
@@ -1183,7 +1129,7 @@ class MemorySystem:
                 "research_task_id": task_id,
                 "source_url": fact.get("source_url", ""),
                 "source_title": fact.get("source_title", fact.get("title", "")),
-                "summary_preview": fact.get("summary", content[:200]),
+                "summary_preview": fact.get("summary", debug.truncate(content, 'MemorySystem.add_research_knowledge: content[:200]', start=None, stop=200)),
                 "fact_confidence": fact.get("confidence", 0.8),
                 "publish_date": fact.get("publish_date", ""),
                 "access_date": fact.get("access_date", ""),
@@ -1192,7 +1138,7 @@ class MemorySystem:
             # 插入到向量库
             self._vector_store.add_knowledge(
                 doc_id=doc_id,
-                content=content[:2000],  # 限制长度
+                content=debug.truncate(content, 'MemorySystem.add_research_knowledge: content[:2000]', start=None, stop=2000),  # 限制长度
                 metadata={
                     "topic": fact.get("subtopic", topic),
                     "research_topic": topic,

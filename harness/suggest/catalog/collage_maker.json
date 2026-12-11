@@ -1,0 +1,14 @@
+{
+  "id": "collage_maker",
+  "name": "Collage maker",
+  "status": "planned",
+  "tools": [],
+  "short_desc": "Plan photo collages that bring together memories, illustrate work or present a personal story in a clear visual format.",
+  "ideas": [
+    "Tell a story through a focused photo selection",
+    "Plan a visual recap of a meaningful collection",
+    "Arrange images for a chosen audience or format"
+  ],
+  "prompt_if_selected": "Read the request and inspect any provided images before writing a layout plan. Ask for missing image selection, purpose, format or audience. Prefer a few well-named compositions. Write a clear specification for the user to confirm, covering image order, layout, captions and export requirements. Keep originals intact. This capability is planned: never claim a collage is created or production is set up. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}

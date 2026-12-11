@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="mark">P</span><strong>ProAct</strong><span class="sub">phone harness</span></div>
+  <a href="/debug">Debug runs</a><div class="brand"><span class="mark">P</span><strong>ProAct</strong><span class="sub">phone harness</span></div>
   <div class="clockbar" role="group" aria-label="Phone clock">
     <span id="phone-time" class="phone-time">Loading time…</span>
     <button data-advance="hours:1" title="Advance the phone clock by one hour">+1h</button>
@@ -32,7 +32,7 @@
 <main class="layout">
   <section class="chat-pane" aria-label="Assistant chat">
     <div class="chat-head">
-      <div><h1>Assistant</h1><p>Asha’s phone · Bengaluru</p></div>
+      <div><h1>Assistant</h1><p>Your mock phone</p></div>
       <div class="head-actions">
         <button id="clear-chat" class="quiet" title="Delete the saved chat history">Clear</button>
         <button id="new-chat" class="quiet" title="Start a fresh conversation">New chat</button>
@@ -70,6 +70,7 @@
 </main>
 
 <div id="tray" class="notification-tray hidden"></div>
+<aside id="capability-suggestion" class="suggestion-chip hidden" aria-label="Capability suggestion" aria-live="polite" aria-atomic="true"></aside>
 <div id="toasts" class="toasts" aria-live="assertive"></div>
 <dialog id="dlg" class="dlg"></dialog>
 <script src="/ui/app.js" charset="utf-8"></script>

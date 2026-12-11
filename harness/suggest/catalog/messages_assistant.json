@@ -1,0 +1,17 @@
+{
+  "id": "messages_assistant",
+  "name": "Messages assistant",
+  "status": "available",
+  "tools": [
+    "messages_get",
+    "messages_send"
+  ],
+  "short_desc": "Help manage conversations with contacts by reviewing relevant history and preparing clear messages for work or personal coordination.",
+  "ideas": [
+    "Prepare thoughtful replies with conversation context",
+    "Coordinate plans with the right people",
+    "Summarize relevant conversation history"
+  ],
+  "prompt_if_selected": "Read relevant message history before drafting or sending. Ask when the recipient, purpose or essential details are missing. Prefer a few clear, well-named drafts. Before sending, show the exact message and recipient and obtain the user's confirmation. Send only that confirmed text to that confirmed recipient. Do not add private details unless the user explicitly authorizes their inclusion. Keep private data out of web queries and outgoing messages. Use other tools when they help.",
+  "always_include": false
+}
