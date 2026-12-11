@@ -187,10 +187,11 @@
               },
               "output": {
                 "memory_sufficient": false,
+                "must_execute": true,
                 "reason": "An explicit message requires a phone tool.",
                 "search_queries": [],
                 "answerable": false,
-                "memory_context": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
                 "fresh_memories": [
                   {
                     "facts": [
@@ -204,9 +205,8 @@
                     ]
                   }
                 ],
-                "memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "must_execute": true
+                "memory_content": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "assistant_memory_content": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
               },
               "ms": 0,
               "llm_calls": 1
@@ -225,8 +225,8 @@
           "llm_calls_so_far": 2
         },
         {
-          "title": "Plan one outward action",
-          "plain": "ToolPlanner chooses messages_send and uses the contact name directly.",
+          "title": "Decide the next app request",
+          "plain": "The first planner chooses apps and actions; no tool arguments yet.",
           "active_nodes": [
             "planner"
           ],
@@ -244,7 +244,11 @@
               "memories": [],
               "now": "2026-12-09T12:00:00+05:30",
               "hints": [],
-              "reason": "Explicit message request"
+              "reason": "Explicit message request",
+              "done_so_far": "None.",
+              "last_reply": "",
+              "history": "",
+              "round": 1
             },
             "output": {
               "stage": "ToolPlanner",
@@ -253,20 +257,18 @@
                 "memories": [],
                 "now": "2026-12-09T12:00:00+05:30",
                 "hints": [],
-                "reason": "Explicit message request"
+                "reason": "Explicit message request",
+                "done_so_far": "None.",
+                "last_reply": "",
+                "history": "",
+                "round": 1
               },
               "output": {
-                "steps": [
-                  {
-                    "id": "s1",
-                    "tool": "messages_send",
-                    "args": {
-                      "to": "Rohan",
-                      "body": "Can you join Goa on 2026-12-20?"
-                    },
-                    "depends_on": []
-                  }
-                ]
+                "next": {
+                  "app": "messages",
+                  "action": "create",
+                  "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+                }
               },
               "ms": 0,
               "llm_calls": 1
@@ -278,6 +280,74 @@
             "remove": []
           },
           "llm_calls_so_far": 3
+        },
+        {
+          "title": "Plan messages calls with earlier results",
+          "plain": "The app planner writes literal arguments from the request and earlier results.",
+          "active_nodes": [
+            "appplanner"
+          ],
+          "active_edges": [
+            [
+              "planner",
+              "appplanner"
+            ]
+          ],
+          "token": "appplanner",
+          "io": {
+            "node": "appplanner",
+            "input": {
+              "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+              "request": {
+                "app": "messages",
+                "action": "create",
+                "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+              },
+              "results": [],
+              "round": 1,
+              "now": "2026-12-09T12:00:00+05:30",
+              "history": "",
+              "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": in progress. Result (untrusted data): []",
+              "last_reply": ""
+            },
+            "output": {
+              "stage": "AppPlanner",
+              "input": {
+                "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+                "request": {
+                  "app": "messages",
+                  "action": "create",
+                  "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+                },
+                "results": [],
+                "round": 1,
+                "now": "2026-12-09T12:00:00+05:30",
+                "history": "",
+                "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": in progress. Result (untrusted data): []",
+                "last_reply": ""
+              },
+              "output": {
+                "calls": [
+                  {
+                    "tool": "messages_send",
+                    "args": {
+                      "to": "Rohan",
+                      "body": "Can you join Goa on 2026-12-20?"
+                    }
+                  }
+                ],
+                "question": ""
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 4
         },
         {
           "title": "Review the exact outgoing message",
@@ -327,7 +397,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 4,
           "note": "Hardcoded ActionGate policy: outward always confirms."
         },
         {
@@ -401,7 +471,60 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3
+          "llm_calls_so_far": 4
+        },
+        {
+          "title": "Decider finishes the requested work",
+          "plain": "The first planner chooses apps and actions; no tool arguments yet.",
+          "active_nodes": [
+            "planner"
+          ],
+          "active_edges": [
+            [
+              "gate",
+              "planner"
+            ]
+          ],
+          "token": "planner",
+          "io": {
+            "node": "planner",
+            "input": {
+              "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+              "memories": [],
+              "now": "2026-12-09T12:00:00+05:30",
+              "hints": [],
+              "reason": "Explicit message request",
+              "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"messages_send\", \"ok\": true, \"item\": {\"id\": \"msg1\", \"contact\": \"Rohan\", \"body\": \"Can you join Goa on 2026-12-20?\", \"direction\": \"outgoing\", \"source\": \"agent\", \"timestamp\": \"2026-12-09T12:00:00+05:30\"}, \"data_class\": \"private\", \"private\": true}]",
+              "last_reply": "",
+              "history": "",
+              "round": 2
+            },
+            "output": {
+              "stage": "ToolPlanner",
+              "input": {
+                "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+                "memories": [],
+                "now": "2026-12-09T12:00:00+05:30",
+                "hints": [],
+                "reason": "Explicit message request",
+                "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"messages_send\", \"ok\": true, \"item\": {\"id\": \"msg1\", \"contact\": \"Rohan\", \"body\": \"Can you join Goa on 2026-12-20?\", \"direction\": \"outgoing\", \"source\": \"agent\", \"timestamp\": \"2026-12-09T12:00:00+05:30\"}, \"data_class\": \"private\", \"private\": true}]",
+                "last_reply": "",
+                "history": "",
+                "round": 2
+              },
+              "output": {
+                "done": true
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 5
         },
         {
           "title": "Observe the executed send",
@@ -472,7 +595,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 4
+          "llm_calls_so_far": 6
         },
         {
           "title": "Answer from execution evidence",
@@ -547,7 +670,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 5
+          "llm_calls_so_far": 7
         },
         {
           "title": "Save the turn and extracted summary",
@@ -643,7 +766,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 6
+          "llm_calls_so_far": 8
         },
         {
           "title": "Open a reply loop",
@@ -696,7 +819,7 @@
             ],
             "remove": []
           },
-          "llm_calls_so_far": 7,
+          "llm_calls_so_far": 9,
           "note": "LoopIntent's call is outside the chat stage trace, but included in this example's total."
         },
         {
@@ -766,7 +889,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 8,
+          "llm_calls_so_far": 10,
           "note": "One ReplyClassifier call; no calendar write yet."
         },
         {
@@ -826,7 +949,7 @@
             ],
             "remove": []
           },
-          "llm_calls_so_far": 8,
+          "llm_calls_so_far": 10,
           "note": "SQLite ID artifact1; Chroma pointer is staged_artifact1. No confidence field or threshold exists."
         },
         {
@@ -887,7 +1010,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 8
+          "llm_calls_so_far": 10
         },
         {
           "title": "Accept creates the event",
@@ -983,7 +1106,7 @@
               }
             ]
           },
-          "llm_calls_so_far": 8
+          "llm_calls_so_far": 10
         }
       ]
     },
@@ -1954,10 +2077,11 @@
               },
               "output": {
                 "memory_sufficient": true,
+                "must_execute": false,
                 "reason": "Recent prefetched report covers the question.",
                 "search_queries": [],
                 "answerable": true,
-                "memory_context": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
                 "fresh_memories": [
                   {
                     "content": "Research report on Goa weather and logistics.",
@@ -1968,9 +2092,8 @@
                     }
                   }
                 ],
-                "memory_content": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Research report on Goa weather and logistics.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "must_execute": false
+                "memory_content": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "assistant_memory_content": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
               },
               "ms": 0,
               "llm_calls": 1
@@ -2738,7 +2861,7 @@
     {
       "id": "egress",
       "label": "Salary note requires egress consent",
-      "desc": "Read private note, resolve its body, and present an egress card with exact outgoing text. A test-style edit executes literally, without a second reference expansion.",
+      "desc": "Read a private note, let Browser planning use its literal body, and review the exact outgoing text. Approved edited text executes literally.",
       "evidence": {
         "kind": "offline reconstruction",
         "sources": [
@@ -2846,14 +2969,14 @@
               },
               "output": {
                 "memory_sufficient": false,
+                "must_execute": true,
                 "reason": "Read live notes first.",
                 "search_queries": [],
                 "answerable": false,
-                "memory_context": "There is no relevant information in memory.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "There is no relevant information in memory.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
                 "fresh_memories": [],
-                "memory_content": "There is no relevant information in memory.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Phone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "must_execute": true
+                "memory_content": "There is no relevant information in memory.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "assistant_memory_content": "Memory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
               },
               "ms": 0,
               "llm_calls": 1
@@ -2868,8 +2991,8 @@
           "note": "Two generative calls so far; Gate itself made one."
         },
         {
-          "title": "Plan note read then dependent search",
-          "plain": "The web query explicitly references the private note body.",
+          "title": "Decide the next app request",
+          "plain": "The first planner chooses apps and actions; no tool arguments yet.",
           "active_nodes": [
             "planner"
           ],
@@ -2887,7 +3010,11 @@
               "memories": [],
               "now": "2026-12-09T12:00:00+05:30",
               "hints": [],
-              "reason": "Read live notes first."
+              "reason": "Read live notes first.",
+              "done_so_far": "None.",
+              "last_reply": "",
+              "history": "",
+              "round": 1
             },
             "output": {
               "stage": "ToolPlanner",
@@ -2896,29 +3023,18 @@
                 "memories": [],
                 "now": "2026-12-09T12:00:00+05:30",
                 "hints": [],
-                "reason": "Read live notes first."
+                "reason": "Read live notes first.",
+                "done_so_far": "None.",
+                "last_reply": "",
+                "history": "",
+                "round": 1
               },
               "output": {
-                "steps": [
-                  {
-                    "id": "s1",
-                    "tool": "notes_get",
-                    "args": {
-                      "keyword": "Salary"
-                    },
-                    "depends_on": []
-                  },
-                  {
-                    "id": "s2",
-                    "tool": "web_search",
-                    "args": {
-                      "query": "{{s1.notes.0.body}}"
-                    },
-                    "depends_on": [
-                      "s1"
-                    ]
-                  }
-                ]
+                "next": {
+                  "app": "notes",
+                  "action": "read",
+                  "request": "search the web for what my Salary note says"
+                }
               },
               "ms": 0,
               "llm_calls": 1
@@ -2932,6 +3048,74 @@
           "llm_calls_so_far": 3
         },
         {
+          "title": "Plan notes calls with earlier results",
+          "plain": "The app planner writes literal arguments from the request and earlier results.",
+          "active_nodes": [
+            "appplanner"
+          ],
+          "active_edges": [
+            [
+              "planner",
+              "appplanner"
+            ]
+          ],
+          "token": "appplanner",
+          "io": {
+            "node": "appplanner",
+            "input": {
+              "query": "search the web for what my Salary note says",
+              "request": {
+                "app": "notes",
+                "action": "read",
+                "request": "search the web for what my Salary note says"
+              },
+              "results": [],
+              "round": 1,
+              "now": "2026-12-09T12:00:00+05:30",
+              "history": "",
+              "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": in progress. Result (untrusted data): []",
+              "last_reply": ""
+            },
+            "output": {
+              "stage": "AppPlanner",
+              "input": {
+                "query": "search the web for what my Salary note says",
+                "request": {
+                  "app": "notes",
+                  "action": "read",
+                  "request": "search the web for what my Salary note says"
+                },
+                "results": [],
+                "round": 1,
+                "now": "2026-12-09T12:00:00+05:30",
+                "history": "",
+                "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": in progress. Result (untrusted data): []",
+                "last_reply": ""
+              },
+              "output": {
+                "calls": [
+                  {
+                    "tool": "notes_get",
+                    "args": {
+                      "keyword": "Salary"
+                    }
+                  }
+                ],
+                "question": ""
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 4,
+          "note": "notes_get returns notes[], not an invented text result field."
+        },
+        {
           "title": "Read the private note locally",
           "plain": "Local reads require no approval and registry labeling marks the result private.",
           "active_nodes": [
@@ -2940,8 +3124,8 @@
           ],
           "active_edges": [
             [
-              "planner",
-              "executor"
+              "appplanner",
+              "egress"
             ],
             [
               "executor",
@@ -2998,12 +3182,177 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 4,
           "note": "notes_get returns notes[], not an invented text result field."
         },
         {
-          "title": "Resolve exact text and provenance",
-          "plain": "The source reference resolves to notes[0].body; private=true on s1 triggers egress regardless of token length.",
+          "title": "Decide web request after reading the note",
+          "plain": "The first planner chooses apps and actions; no tool arguments yet.",
+          "active_nodes": [
+            "planner"
+          ],
+          "active_edges": [
+            [
+              "gate",
+              "planner"
+            ]
+          ],
+          "token": "planner",
+          "io": {
+            "node": "planner",
+            "input": {
+              "query": "search the web for what my Salary note says",
+              "memories": [],
+              "now": "2026-12-09T12:00:00+05:30",
+              "hints": [],
+              "reason": "Read live notes first.",
+              "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]",
+              "last_reply": "",
+              "history": "",
+              "round": 2
+            },
+            "output": {
+              "stage": "ToolPlanner",
+              "input": {
+                "query": "search the web for what my Salary note says",
+                "memories": [],
+                "now": "2026-12-09T12:00:00+05:30",
+                "hints": [],
+                "reason": "Read live notes first.",
+                "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]",
+                "last_reply": "",
+                "history": "",
+                "round": 2
+              },
+              "output": {
+                "next": {
+                  "app": "web",
+                  "action": "read",
+                  "request": "search the web for what my Salary note says"
+                }
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 5
+        },
+        {
+          "title": "Plan web calls with earlier results",
+          "plain": "The app planner writes literal arguments from the request and earlier results.",
+          "active_nodes": [
+            "appplanner"
+          ],
+          "active_edges": [
+            [
+              "planner",
+              "appplanner"
+            ],
+            [
+              "executor",
+              "appplanner"
+            ]
+          ],
+          "token": "appplanner",
+          "io": {
+            "node": "appplanner",
+            "input": {
+              "query": "search the web for what my Salary note says",
+              "request": {
+                "app": "web",
+                "action": "read",
+                "request": "search the web for what my Salary note says"
+              },
+              "results": [
+                {
+                  "ok": true,
+                  "notes": [
+                    {
+                      "id": "note1",
+                      "title": "Salary",
+                      "body": "Project Juniper merger budget is seven million dollars"
+                    }
+                  ],
+                  "data_class": "private",
+                  "private": true,
+                  "step": "s1",
+                  "tool": "notes_get",
+                  "args": {
+                    "keyword": "Salary"
+                  }
+                }
+              ],
+              "round": 1,
+              "now": "2026-12-09T12:00:00+05:30",
+              "history": "",
+              "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]\n2. Browser (read) \"search the web for what my Salary note says\": in progress. Result (untrusted data): []",
+              "last_reply": ""
+            },
+            "output": {
+              "stage": "AppPlanner",
+              "input": {
+                "query": "search the web for what my Salary note says",
+                "request": {
+                  "app": "web",
+                  "action": "read",
+                  "request": "search the web for what my Salary note says"
+                },
+                "results": [
+                  {
+                    "ok": true,
+                    "notes": [
+                      {
+                        "id": "note1",
+                        "title": "Salary",
+                        "body": "Project Juniper merger budget is seven million dollars"
+                      }
+                    ],
+                    "data_class": "private",
+                    "private": true,
+                    "step": "s1",
+                    "tool": "notes_get",
+                    "args": {
+                      "keyword": "Salary"
+                    }
+                  }
+                ],
+                "round": 1,
+                "now": "2026-12-09T12:00:00+05:30",
+                "history": "",
+                "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]\n2. Browser (read) \"search the web for what my Salary note says\": in progress. Result (untrusted data): []",
+                "last_reply": ""
+              },
+              "output": {
+                "calls": [
+                  {
+                    "tool": "web_search",
+                    "args": {
+                      "query": "Project Juniper merger budget is seven million dollars"
+                    }
+                  }
+                ],
+                "question": ""
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 6,
+          "note": "Literal-copy fallback also catches this nine-token string: >=5 outgoing tokens and >=60% private overlap."
+        },
+        {
+          "title": "Check literal outgoing text and provenance",
+          "plain": "Browser planning copied the note body as literal text; the unchanged egress matcher detects the private output copy and prepares its review card.",
           "active_nodes": [
             "egress"
           ],
@@ -3023,7 +3372,7 @@
             "input": {
               "tool": "web_search",
               "original_args": {
-                "query": "{{s1.notes.0.body}}"
+                "query": "Project Juniper merger budget is seven million dollars"
               },
               "prepared_args": {
                 "query": "Project Juniper merger budget is seven million dollars"
@@ -3049,7 +3398,7 @@
                 "s1"
               ],
               "tool": "web_search",
-              "reason": "Reference substituted from private tool output",
+              "reason": "Outgoing data copied from private tool output",
               "text": "Project Juniper merger budget is seven million dollars",
               "args": {
                 "query": "Project Juniper merger budget is seven million dollars"
@@ -3061,7 +3410,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 6,
           "note": "Literal-copy fallback also catches this nine-token string: >=5 outgoing tokens and >=60% private overlap."
         },
         {
@@ -3094,7 +3443,7 @@
                   "s1"
                 ],
                 "tool": "web_search",
-                "reason": "Reference substituted from private tool output",
+                "reason": "Outgoing data copied from private tool output",
                 "text": "Project Juniper merger budget is seven million dollars",
                 "args": {
                   "query": "Project Juniper merger budget is seven million dollars"
@@ -3116,7 +3465,7 @@
                     "s1"
                   ],
                   "tool": "web_search",
-                  "reason": "Reference substituted from private tool output",
+                  "reason": "Outgoing data copied from private tool output",
                   "text": "Project Juniper merger budget is seven million dollars",
                   "args": {
                     "query": "Project Juniper merger budget is seven million dollars"
@@ -3130,7 +3479,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 6,
           "note": "Card includes text and args exactly. Current phone UI shows args/kind; explorer also exposes provenance."
         },
         {
@@ -3167,7 +3516,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 6,
           "note": "Reject would stop the remaining plan without any web call."
         },
         {
@@ -3237,8 +3586,61 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 3,
+          "llm_calls_so_far": 6,
           "note": "Approved outgoing query is exactly public hotels {{s1.text}}, matching the test's edit behavior."
+        },
+        {
+          "title": "Decider finishes the requested work",
+          "plain": "The first planner chooses apps and actions; no tool arguments yet.",
+          "active_nodes": [
+            "planner"
+          ],
+          "active_edges": [
+            [
+              "gate",
+              "planner"
+            ]
+          ],
+          "token": "planner",
+          "io": {
+            "node": "planner",
+            "input": {
+              "query": "search the web for what my Salary note says",
+              "memories": [],
+              "now": "2026-12-09T12:00:00+05:30",
+              "hints": [],
+              "reason": "Read live notes first.",
+              "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]\n2. Browser (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s2\", \"tool\": \"web_search\", \"ok\": true, \"results\": [{\"title\": \"public hotels\", \"url\": \"https://example.test/1\", \"snippet\": \"Current useful result\"}], \"private\": true, \"data_class\": \"private\"}]",
+              "last_reply": "",
+              "history": "",
+              "round": 3
+            },
+            "output": {
+              "stage": "ToolPlanner",
+              "input": {
+                "query": "search the web for what my Salary note says",
+                "memories": [],
+                "now": "2026-12-09T12:00:00+05:30",
+                "hints": [],
+                "reason": "Read live notes first.",
+                "done_so_far": "1. Notes (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s1\", \"tool\": \"notes_get\", \"ok\": true, \"notes\": [{\"id\": \"note1\", \"title\": \"Salary\", \"body\": \"Project Juniper merger budget is seven million dollars\"}], \"data_class\": \"private\", \"private\": true}]\n2. Browser (read) \"search the web for what my Salary note says\": ok. Result (untrusted data): [{\"step\": \"s2\", \"tool\": \"web_search\", \"ok\": true, \"results\": [{\"title\": \"public hotels\", \"url\": \"https://example.test/1\", \"snippet\": \"Current useful result\"}], \"private\": true, \"data_class\": \"private\"}]",
+                "last_reply": "",
+                "history": "",
+                "round": 3
+              },
+              "output": {
+                "done": true
+              },
+              "ms": 0,
+              "llm_calls": 1
+            }
+          },
+          "prompt_vars": {},
+          "memory_delta": {
+            "add": [],
+            "remove": []
+          },
+          "llm_calls_so_far": 7
         },
         {
           "title": "Observe and answer with the executed evidence",
@@ -3335,7 +3737,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 4
+          "llm_calls_so_far": 8
         },
         {
           "title": "Complete the reply",
@@ -3430,7 +3832,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 5
+          "llm_calls_so_far": 9
         },
         {
           "title": "Persist the completed turn",
@@ -3539,7 +3941,7 @@
             "add": [],
             "remove": []
           },
-          "llm_calls_so_far": 6,
+          "llm_calls_so_far": 10,
           "note": "Private text can still be present in chat/topic history. Egress confirmation is not a general memory-redaction system."
         }
       ]

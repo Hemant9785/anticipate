@@ -280,7 +280,7 @@ def test_profile_is_bounded_without_mutating_storage():
     assert len(profile.goals) == 12
 
 
-@pytest.mark.parametrize("path,expected", [("sufficient", 4), ("empty_plan", 6), ("tool_plan", 6)])
+@pytest.mark.parametrize("path,expected", [("sufficient", 4), ("empty_plan", 5), ("tool_plan", 8)])
 def test_assistant_profile_slot_and_unchanged_llm_calls(tmp_path, monkeypatch, path, expected):
     from harness.agent import hooks
     from harness.apps.store import PhoneStore
@@ -298,8 +298,10 @@ def test_assistant_profile_slot_and_unchanged_llm_calls(tmp_path, monkeypatch, p
             self.calls += 1
             if messages[0]["role"] == "system" and "planning assistant" in messages[0]["content"]:
                 return {"memory_sufficient": path == "sufficient", "must_execute": path != "sufficient"}
-            if messages[0]["role"] == "system" and "tools" in messages[-1]["content"]:
-                return {"steps": [{"id": "s1", "tool": "notes_get", "args": {}}] if path == "tool_plan" else []}
+            if "Decide the single next step" in messages[0]["content"]:
+                return {"next":{"app":"notes","action":"read","request":"Read the notes"}} if path=="tool_plan" and json.loads(messages[-1]["content"])["done_so_far"]=="None." else {"done":True}
+            if "Plan calls for this app" in messages[0]["content"]:
+                return {"calls":[{"tool":"notes_get","args":{}}],"question":""}
             return {}
         def chat(self, messages, **kwargs):
             self.calls += 1
@@ -334,7 +336,7 @@ def test_tool_planner_receives_whole_memory_beyond_old_character_cutoff():
     received = []
     def chat_json(messages, **kwargs):
         received.append(json.loads(messages[-1]["content"]))
-        return {"steps": []}
+        return {"done": True}
     tail = "The laboratory entrance is locked after 20:10."
     memories = [{"content": "Complete setup details. " * 180 + tail}]
     ToolPlanner(SimpleNamespace(chat_json=chat_json)).run("Plan a lab visit", memories, phone_clock.iso())

@@ -12,6 +12,7 @@ from .judge import Judge
 from .retrieval import CapabilityIndex
 from .state import SuggestState
 from .topics import TopicCounter
+from harness.debug import recorder as debug
 
 logger = logging.getLogger(__name__)
 DEFAULTS = dict(suggest_topic_followups=2, suggest_top_k=4, suggest_recent_messages=6,
@@ -47,17 +48,22 @@ class SuggestService:
         cancelled = Event()
         def before_call():
             if cancelled.is_set() or generation != self._generation or (is_current and not is_current()):
+                debug.note("Suggestion decision", {"decision":"dropped stale suggestion"})
                 raise RuntimeError("Suggestion turn has ended")
         try:
             settings = {**DEFAULTS, **self.get_settings()}
             if not settings.get("suggest_enabled", True):
+                debug.note("Suggestion decision", {"decision":"disabled"})
                 return
+            @debug.record_step("SuggesterTopic")
             def observe():
                 with self._lock:
                     if generation != self._generation:
                         return None
                     self.state.tick()
                     result = self.topics.observe(topic_result, current_topic_name)
+                    debug.handoff("TopicMonitor", "output", "SuggesterTopic", topic_result)
+                    debug.note("Suggestion threshold", {"topic":result["topic"],"count":result["count"],"threshold":settings["suggest_topic_followups"],"reached":bool(result["topic"]) and result["count"]>=settings["suggest_topic_followups"]})
                     if result["topic"] and result["count"] >= settings["suggest_topic_followups"]:
                         self.topics.reset(result["topic"])
                         return result
@@ -66,6 +72,8 @@ class SuggestService:
                 return
             before_call()
             topic = observed["topic"]
+            debug.handoff("Assistant", "output", "SuggesterRetrieval", assistant_response)
+            @debug.record_step("SuggesterRetrieval")
             def prepare():
                 # Rebuild when the configured model changes; the cache is model-specific.
                 model = self.get_settings().get("embedding_model", self.index.model_name)
@@ -78,26 +86,31 @@ class SuggestService:
                 if recent and recent[-1] == query:
                     recent.pop()
                 return {"topic": topic, "followups": observed["count"], "user_query": query,
-                        "assistant_response": assistant_response[:settings["suggest_reply_max_chars"]],
+                        "assistant_response": debug.truncate(assistant_response, 'SuggestService.after_reply.prepare: assistant_response[:settings["suggest_reply_max_chars"]]', start=None, stop=settings["suggest_reply_max_chars"]),
                         "tools_used": list(tools_used),
                         "capabilities": cards, "user_profile": context.get("user_profile", ""),
-                        "recent": recent[-settings["suggest_recent_messages"]:],
+                        "recent": debug.truncate(recent, 'SuggestService.after_reply.prepare: recent[-settings["suggest_recent_messages"]:]', start=-settings["suggest_recent_messages"], stop=None),
                         "now": phone_clock.label(), "declined": [m["key"] for m in self.muted()],
                         "settings": settings}
             inputs = await asyncio.to_thread(prepare)
+            debug.handoff("store:profile", "profile", "SuggesterRetrieval", inputs["user_profile"])
+            debug.handoff("SuggesterTopic", "output", "SuggesterRetrieval", observed)
             before_call()
             inputs["before_call"] = before_call
             verdict = await asyncio.to_thread(self.judge.run, inputs)
             with self._lock:
                 before_call()
                 if verdict is None:
+                    debug.note("Suggestion decision", {"decision":"invalid judge output"})
                     self.state.note_invalid(topic)
                     return
                 if not verdict["suggest"]:
+                    debug.note("Suggestion decision", {"decision":"judge declined"})
                     return
                 ids = verdict["capabilities"]
                 key = combo_key(ids)
                 if not self.state.allowed(key):
+                    debug.note("Suggestion decision", {"decision":"muted or cooling down","key":key})
                     return
                 by_id = {c["id"]: c for c in self.catalog}
                 suggestion = {"id": uuid.uuid4().hex, "key": key, "title": verdict["user_msg"],
@@ -105,6 +118,8 @@ class SuggestService:
                     "capability_names": [by_id[i]["name"] for i in ids],
                     "agent_prompt": verdict["agent_prompt"], "source": "topic", "topic": topic}
                 self.state.note_shown({**suggestion, "cooldown_messages": settings["suggest_cooldown_messages"]})
+                debug.handoff("SuggesterJudge", "output", "store:suggestions", suggestion)
+            debug.handoff("SuggesterJudge", "output", "screen", suggestion)
             await emit({"type": "suggestion", "suggestion": suggestion})
         except Exception:
             logger.exception("Suggestion sidecar failed; chat is unaffected")
@@ -123,12 +138,16 @@ class SuggestService:
             raise ValueError("Invalid suggestion key")
         return suggestion
 
+    @debug.record_run("suggestion accept")
+    @debug.record_step("SuggestionAccept")
     def accept(self, id, suggestion=None):
         suggestion = self._resolve(id, suggestion)
         task = suggestion.get("agent_prompt")
         if not isinstance(task, str) or not task.strip():
             raise ValueError("Invalid suggestion task")
         result = assemble_message(self.catalog, suggestion["capabilities"], task)
+        debug.handoff("store:suggestions", "agent_prompt", "SuggestionAccept", task)
+        debug.handoff("SuggestionAccept", "message", "screen", result["message"])
         self.state.record_feedback(suggestion, "like")
         return {"ok": True, **result, "note": None if result["executable"] else "This capability is not set up yet. Copy this specification to use it later."}
 

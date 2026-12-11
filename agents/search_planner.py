@@ -4,6 +4,7 @@
 分析搜索任务复杂度，生成搜索计划，优化/扩展查询。
 """
 
+from harness.debug import recorder as debug
 from typing import Any, Dict, List, Optional
 
 from core.config import AgentModelConfig
@@ -34,6 +35,7 @@ class SearchPlannerAgent(BaseAgent):
         """
         super().__init__(config, llm_client)
 
+    @debug.record_step('SearchPlanner')
     def run(
         self,
         topic: str,

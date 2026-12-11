@@ -93,4 +93,6 @@ def clear_data(scopes, store, memory=None, idle=None):
         done["chat"] = clear_chat(store)
     if "memory" in scopes:
         done["memory"] = clear_memory(memory)
+    from harness.debug import recorder as debug
+    debug.safe(debug.recorder.clear)()
     return {"ok": True, "scopes": sorted(scopes), "cleared": done}

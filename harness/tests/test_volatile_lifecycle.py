@@ -1,5 +1,6 @@
 """Batch 2: offline lifecycle regressions with real SQLite and fake model/vector I/O."""
 import copy
+from harness.tests.planning_helpers import app_input
 import asyncio
 import json
 from datetime import timedelta
@@ -269,8 +270,11 @@ class MutationLLM(LLM):
 
     def chat_json(self, messages, **kwargs):
         prompt = " ".join(m["content"] for m in messages)
-        if "Plan only" in prompt:
-            return {"steps": self.steps}
+        if "Decide the single next step" in prompt:
+            spec=REGISTRY[self.steps[0]["tool"]]
+            return {"next":{"app":spec["app"],"action":spec["action"],"request":"Apply the requested change"}} if json.loads(messages[-1]["content"])["done_so_far"]=="None." else {"done":True}
+        if "Plan calls for this app" in prompt:
+            return {"calls":[{k:v for k,v in step.items() if k in {"tool","args"}} for step in self.steps],"question":""}
         if "Summarize only supported" in prompt:
             results = json.loads(json.loads(messages[-1]["content"])["results"])
             return {"facts": [{"text": "Fresh state observed during this turn", "tier": "volatile",
@@ -283,7 +287,18 @@ class MutationLLM(LLM):
 
 def mutation_pipeline(store, memory, tool, args, observe=True):
     model = MutationLLM([{"id": "s1", "tool": tool, "args": args}], observe)
-    return AgentPipeline(model, store, lambda: {"auto_approve_write_self": False}, memory=memory)
+    pipe=AgentPipeline(model, store, lambda: {"auto_approve_write_self": False}, memory=memory)
+    if any(key.endswith("_id") for key in args):
+        # Expose the target through a real read before the delete round.
+        read=next(name for name,spec in REGISTRY.items() if spec["app"]==REGISTRY[tool]["app"] and spec["action"]=="read")
+        original=model.chat_json
+        def plan(messages,**kwargs):
+            if "Plan calls for this app" in messages[0]["content"]:
+                earlier=app_input(messages[-1]["content"])["results"]
+                if not earlier: return {"calls":[{"tool":read,"args":{}}],"question":""}
+            return original(messages,**kwargs)
+        model.chat_json=plan
+    return pipe
 
 
 def app_query(memory, app):
@@ -316,7 +331,7 @@ def test_real_pipeline_writes_retire_old_snapshots_before_saving_same_turn_facts
         assert query in memory.vector_store.docs and old in memory.vector_store.docs
         return {"decision": "approve"}
     result = asyncio.run(pipe.run("Apply the requested change", request_confirmation=confirm))
-    assert result["tools_used"] == [tool]
+    assert result["tools_used"][-1] == tool
     assert query not in memory.vector_store.docs
     assert keep <= memory.vector_store.docs.keys()
     if "target" in args.values():
@@ -324,9 +339,9 @@ def test_real_pipeline_writes_retire_old_snapshots_before_saving_same_turn_facts
     else:
         assert old in memory.vector_store.docs
     writer = next(t["output"] for t in result["trace"] if t["stage"] == "MemoryWriter")
-    assert writer["saved"] == ["volatile"] and not writer["errors"]
+    assert writer["saved"] == ["volatile"]*len(result["tools_used"]) and not writer["errors"]
     fresh = [doc for doc in memory.vector_store.docs.values() if "Fresh state observed" in doc["content"]]
-    assert len(fresh) == 1 and fresh[0]["metadata"]["app"] == app
+    assert len(fresh) == len(result["tools_used"]) and all(doc["metadata"]["app"] == app for doc in fresh)
     assert memory.knowledge_index.get_by_id(query)["status"] == "deprecated"
 
 
@@ -339,11 +354,11 @@ def test_real_pipeline_failed_and_unapproved_writes_change_no_memory(memory, tmp
     before = copy.deepcopy(memory.vector_store.docs)
     records = memory.knowledge_index.get_all(limit=-1)
     items = {app: store.list(app) for app in store.APPS}
-    pipe = mutation_pipeline(store, memory, tool, {} if outcome == "failed" else args)
+    pipe = mutation_pipeline(store, memory, tool, {} if outcome == "failed" else args, observe=False)
     async def confirm(card):
         return {"decision": "approve" if outcome == "failed" else "reject"}
     result = asyncio.run(pipe.run("Apply the requested change", request_confirmation=confirm))
-    assert not result["tools_used"]
+    assert tool not in result["tools_used"]
     assert memory.vector_store.docs == before
     assert memory.knowledge_index.get_all(limit=-1) == records
     assert {app: store.list(app) for app in store.APPS} == items

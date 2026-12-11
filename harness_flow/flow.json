@@ -50,7 +50,7 @@
       "id": "tools",
       "label": "Tools and egress",
       "color": "#d97706",
-      "desc": "References, action classes, approval and execution."
+      "desc": "App requests, result-informed calls, approval and execution."
     },
     {
       "id": "memory",
@@ -410,7 +410,7 @@
         "chat"
       ],
       "summary": "Assigns a topic using the original prompt.",
-      "details": "Calls TOPIC_MONITOR directly, adds phone time and falls back to the current topic. It does not instantiate TopicMonitorAgent or invoke its additional topic-inference helpers.",
+      "details": "Calls TOPIC_MONITOR directly, adds phone time and falls back to the current topic. It does not instantiate TopicMonitorAgent or invoke its additional topic-inference helpers. The default General topic is presented as None yet. Follow-ups referring to or acting on the last answer stay on the current topic.",
       "origin": "adapted",
       "uses_llm": true,
       "llm_calls": "1 chat_json; up to 2 requests after JSON repair",
@@ -427,7 +427,7 @@
           "variables": [
             {
               "name": "current_topic",
-              "from": "memory.current_topic, else General"
+              "from": "memory.current_topic, else General; General is shown as None yet"
             },
             {
               "name": "conversation_history",
@@ -535,7 +535,7 @@
             },
             {
               "name": "memory_content",
-              "from": "retrieve content/summary/profile/facts, filtered by expiry + history tail 1500 characters + LIVE_SOURCE_NOTE"
+              "from": "fresh memory with saved As of timestamps per item/fact, undated items as current text, profile in its existing slots, staleness note, history tail 1500 and LIVE_SOURCE_NOTE"
             }
           ],
           "note": ""
@@ -581,6 +581,18 @@
           "limits": [
             "Older session text is omitted, but original summaries can retain it."
           ]
+        },
+        {
+          "title": "Saved memory dates",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/stages.py",
+            "func": "memory_as_of"
+          },
+          "explains": "Uses updated_at, else created_at, else saved metadata timestamps. Converts to phone timezone and renders day month year with 12-hour time, seconds and am/pm. Each fact is prefixed; undated records receive no invented date.",
+          "limits": [
+            "Profile stays in its separate Assistant slot and is not duplicated in Assistant memory; undated records have no invented date."
+          ]
         }
       ],
       "reads": [
@@ -621,6 +633,7 @@
         "output": {
           "example": {
             "memory_sufficient": false,
+            "must_execute": true,
             "reason": "An explicit message requires a phone tool.",
             "search_queries": [],
             "answerable": false,
@@ -639,7 +652,7 @@
               }
             ],
             "memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-            "must_execute": true
+            "assistant_memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
           },
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
         }
@@ -654,12 +667,12 @@
         "chat",
         "tools"
       ],
-      "summary": "Plans at most five phone or web tool steps.",
-      "details": "Uses harness system instructions and separate runtime JSON containing time, question, hints, memory and registry. It normalizes IDs/dependencies and drops unknown tools or malformed steps.",
+      "summary": "Decides one next app request after seeing finished results.",
+      "details": "Receives time, user message, recent conversation, the last full reply capped at 4000 characters, Gate hints/reason, memory, app capabilities and readable done-so-far. Returns one next request or done. At most six decisions; repetition, failures, questions, rejection and unsupported actions stop the loop. Remaining work is reported to Assistant.",
       "origin": "new",
       "uses_llm": true,
-      "llm_calls": "1 chat_json; up to 2 requests after repair",
-      "runs": "every user message",
+      "llm_calls": "1 chat_json per decision; at most 6 decisions, with existing JSON repair",
+      "runs": "tool path after Gate and after each finished app request",
       "prompts": [
         {
           "title": "TOOL_PLANNER system",
@@ -684,12 +697,17 @@
           "variables": [
             {
               "name": "now",
-              "from": "phone_clock.iso at turn start",
+              "from": "turn clock",
               "binding": "json-input"
             },
             {
               "name": "question",
-              "from": "ingress query",
+              "from": "user message",
+              "binding": "json-input"
+            },
+            {
+              "name": "recent_conversation",
+              "from": "last 1500 history characters",
               "binding": "json-input"
             },
             {
@@ -704,12 +722,22 @@
             },
             {
               "name": "memory",
-              "from": "Bounded selected memory JSON; each record is whole",
+              "from": "retrieved memory JSON",
               "binding": "json-input"
             },
             {
-              "name": "tools",
-              "from": "REGISTRY entries with parameters renamed params",
+              "name": "apps",
+              "from": "app_catalog: labels, descriptions and supported actions",
+              "binding": "json-input"
+            },
+            {
+              "name": "last_assistant_reply",
+              "from": "last full session assistant reply, first 4000 characters via debug.truncate",
+              "binding": "json-input"
+            },
+            {
+              "name": "done_so_far",
+              "from": "one readable entry per finished request with registry label and bounded untrusted results",
               "binding": "json-input"
             }
           ],
@@ -718,20 +746,34 @@
       ],
       "rules": [
         {
-          "title": "Whole-plan structure and registry validation",
+          "title": "App request validation",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/stages.py",
             "func": "ToolPlanner.run",
             "lines": "auto"
           },
-          "explains": "Rejects the whole malformed plan: at most five objects, unique reference IDs, registered tools, typed schema arguments and dependencies on earlier steps. Output references imply dependencies.",
+          "explains": "Exactly one next request or done=true. Registered app keys, strict read/create/edit/delete actions and nonempty request text are validated. Malformed decisions stop with an explicit error.",
           "limits": [
-            "Invalid plans return empty steps plus an error; no partial action plan executes."
+            "Planner errors become explicit failure results; no actions run."
+          ]
+        },
+        {
+          "title": "Decider loop, progress and last reply",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/pipeline.py",
+            "func": "AgentPipeline.run"
+          },
+          "explains": "At most six decisions. Each finished request contributes readable bounded untrusted results. A repeated app/action/request stops without execution. Last assistant reply is taken separately from session history and capped at 4000 characters.",
+          "limits": [
+            "The round limit can leave requested work unfinished; Assistant receives an explicit result row."
           ]
         }
       ],
-      "reads": [],
+      "reads": [
+        "sessions"
+      ],
       "writes": [],
       "source": [
         {
@@ -739,7 +781,9 @@
           "symbol": "ToolPlanner.run"
         }
       ],
-      "limits": [],
+      "limits": [
+        "An edit request is valid but unsupported until that app has an edit tool."
+      ],
       "settings": [],
       "io": {
         "input": {
@@ -748,25 +792,178 @@
             "memories": [],
             "now": "2026-12-09T12:00:00+05:30",
             "hints": [],
-            "reason": "Explicit message request"
+            "reason": "Explicit message request",
+            "done_so_far": "None.",
+            "last_reply": "",
+            "history": "",
+            "round": 1
           },
           "explain": "Offline example from rohan."
         },
         "output": {
           "example": {
-            "steps": [
+            "next": {
+              "app": "messages",
+              "action": "create",
+              "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+            }
+          },
+          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
+        }
+      }
+    },
+    {
+      "id": "appplanner",
+      "label": "AppPlanner",
+      "lane": "tools",
+      "order": 0.5,
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "summary": "Plans literal calls for one app using earlier tool results.",
+      "details": "Each request gets its app read tools plus tools matching its action. A changing request that proposes reads executes only those reads, discards blind writes and replans with results. At most three rounds and eight calls per request. Its user prompt is readable text: Your request, Done so far, Now, tools, history, last reply, memory and time. Progress includes this request's own earlier lookups.",
+      "origin": "new",
+      "uses_llm": true,
+      "llm_calls": "1 chat_json per round; at most 3 rounds per request",
+      "runs": "once per request, with additional lookup rounds",
+      "prompts": [
+        {
+          "title": "APP_PLANNER system",
+          "role": "system",
+          "ref": {
+            "file": "harness/agent/prompts_p2.py",
+            "name": "APP_PLANNER"
+          },
+          "variables": [],
+          "note": ""
+        },
+        {
+          "title": "AppPlanner readable runtime context",
+          "role": "user",
+          "ref": {
+            "file": "harness/agent/stages.py",
+            "func": "AppPlanner.run",
+            "assignment": "prompt",
+            "as": "source"
+          },
+          "variables": [
+            {
+              "name": "query",
+              "from": "original user message",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "done_so_far",
+              "from": "finished requests and current request lookups with bounded untrusted results",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "current",
+              "from": "registry app label, action and request",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "allowed",
+              "from": "filtered tool schemas JSON",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "history",
+              "from": "last 1500 recent conversation characters",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "last_reply",
+              "from": "last full session assistant reply, capped at 4000 characters",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "memories",
+              "from": "retrieved memory JSON",
+              "binding": "runtime-input"
+            },
+            {
+              "name": "now",
+              "from": "phone clock",
+              "binding": "runtime-input"
+            }
+          ],
+          "note": "Readable text assembly; results and memory remain untrusted data."
+        }
+      ],
+      "rules": [
+        {
+          "title": "Scope, schema and returned IDs",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/stages.py",
+            "func": "validate_call"
+          },
+          "explains": "Refuses tools outside the chosen app/action, invalid arguments, planner reference templates and any _id absent from tool-returned items this turn. Approved arguments receive the same schema and ID checks.",
+          "limits": [
+            "An ID being returned does not establish that the user selected it; ambiguity is handled by the planner question."
+          ]
+        },
+        {
+          "title": "Round, call and stop boundaries",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/pipeline.py",
+            "func": "AgentPipeline.run"
+          },
+          "explains": "Reads precede changing replans. First eight calls run; omitted count is recorded. Questions, failure, rejection, unsupported action or exhausted rounds stop the decider loop; remaining work is reported.",
+          "limits": [
+            "At most three rounds; earlier successful changes remain if later work stops."
+          ]
+        }
+      ],
+      "reads": [
+        "sessions"
+      ],
+      "writes": [],
+      "source": [
+        {
+          "file": "harness/agent/stages.py",
+          "symbol": "AppPlanner.run"
+        }
+      ],
+      "limits": [
+        "Questions, errors, unsupported actions and limits stop later requests."
+      ],
+      "settings": [],
+      "io": {
+        "input": {
+          "example": {
+            "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
+            "request": {
+              "app": "messages",
+              "action": "create",
+              "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+            },
+            "results": [],
+            "round": 1,
+            "now": "2026-12-09T12:00:00+05:30",
+            "history": "",
+            "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": in progress. Result (untrusted data): []",
+            "last_reply": ""
+          },
+          "explain": "One app request, memory and earlier results."
+        },
+        "output": {
+          "example": {
+            "calls": [
               {
-                "id": "s1",
                 "tool": "messages_send",
                 "args": {
                   "to": "Rohan",
                   "body": "Can you join Goa on 2026-12-20?"
-                },
-                "depends_on": []
+                }
               }
-            ]
+            ],
+            "question": ""
           },
-          "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
+          "explain": "Literal tool calls or a clarification question."
         }
       }
     },
@@ -788,6 +985,19 @@
       "prompts": [],
       "rules": [
         {
+          "title": "App descriptions and supported actions",
+          "kind": "classification-table",
+          "ref": {
+            "file": "harness/agent/registry.py",
+            "name": "APPS",
+            "as": "source"
+          },
+          "explains": "App keys, display labels and descriptions are declared as data. Supported actions derive from explicit registry tool actions. Browser is the display label for web.",
+          "limits": [
+            "No app currently has an edit tool."
+          ]
+        },
+        {
           "title": "Tool names, classes and argument schemas",
           "kind": "classification-table",
           "ref": {
@@ -795,9 +1005,9 @@
             "name": "TOOLS",
             "as": "source"
           },
-          "explains": "Lists read/write_self/outward classes, required params and web max_results range 1-10.",
+          "explains": "Declares read/create/delete actions, safety classes and typed argument schemas.",
           "limits": [
-            "Schema declaration alone does not validate reactive args."
+            "Scope and schemas are enforced before execution, including edited approval args."
           ]
         },
         {
@@ -907,47 +1117,21 @@
     },
     {
       "id": "executor",
-      "label": "References + Executor",
+      "label": "Executor",
       "lane": "tools",
       "order": 1,
       "flows": [
         "chat",
         "tools"
       ],
-      "summary": "Orders dependencies, substitutes refs and runs steps sequentially.",
-      "details": "Each approved step can be attempted twice. Missing references, failed dependencies, rejection, injection block or failed tool execution stop remaining steps.",
+      "summary": "Runs validated, approved literal calls sequentially.",
+      "details": "Each approved call gets up to two tool attempts. Global step IDs remain unique across apps and rounds. Read results are untrusted, and private-sourced public results retain taint.",
       "origin": "new",
       "uses_llm": false,
       "llm_calls": "0",
       "runs": "background / on demand",
       "prompts": [],
       "rules": [
-        {
-          "title": "Stable dependency order",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/agent/stages.py",
-            "func": "order_steps",
-            "lines": "auto"
-          },
-          "explains": "Ready steps retain source order; cyclic/unknown dependencies are left for runtime errors.",
-          "limits": [
-            "Independent steps also execute sequentially."
-          ]
-        },
-        {
-          "title": "Exact reference paths",
-          "kind": "heuristic",
-          "ref": {
-            "file": "harness/agent/stages.py",
-            "func": "substitute_refs",
-            "lines": "auto"
-          },
-          "explains": "Recursively substitutes double-braced step paths with exact dictionary keys and list indices. Missing paths are errors; there is no leaf-name fallback.",
-          "limits": [
-            "The planner must supply the complete path, including the correct item index."
-          ]
-        },
         {
           "title": "Two attempts and result privacy tags",
           "kind": "heuristic",
@@ -969,9 +1153,9 @@
             "func": "AgentPipeline.run",
             "lines": "auto"
           },
-          "explains": "Breaks on dependency/reference/approval/tool failures; approved args execute prepared=True with no second substitution; private-sourced public results keep private taint.",
+          "explains": "Stops on planner, validation, approval or tool failure. Approved args execute prepared=True with no reference substitution; private-sourced public results keep private taint.",
           "limits": [
-            "No Observer-driven replan loop. Prior successful writes remain after later failure."
+            "Reference helpers remain for legacy Executor callers and tests, outside the new planner path."
           ]
         }
       ],
@@ -1136,7 +1320,7 @@
           "example": {
             "tool": "web_search",
             "original_args": {
-              "query": "{{s1.notes.0.body}}"
+              "query": "Project Juniper merger budget is seven million dollars"
             },
             "prepared_args": {
               "query": "Project Juniper merger budget is seven million dollars"
@@ -1165,7 +1349,7 @@
               "s1"
             ],
             "tool": "web_search",
-            "reason": "Reference substituted from private tool output",
+            "reason": "Outgoing data copied from private tool output",
             "text": "Project Juniper merger budget is seven million dollars",
             "args": {
               "query": "Project Juniper merger budget is seven million dollars"
@@ -1241,7 +1425,7 @@
           },
           "explains": "Accepts approve/reject/edit, maps edit to approve, rejects expired/already-answered IDs.",
           "limits": [
-            "Edited JSON does not receive generic schema validation."
+            "Pipeline validates edited argument schemas and IDs before execution; reviewed text remains literal."
           ]
         }
       ],
@@ -1368,11 +1552,11 @@
         "memory"
       ],
       "summary": "Extracts supported facts from actual tool results.",
-      "details": "Separate harness system instructions and user JSON ask for durable/volatile facts. It runs once after the loop and does not choose continue/replan/stop.",
+      "details": "Extracts supported facts once after the decider loop stops; skipped entirely when there are no result rows. Existing error fallback remains facts=[].",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json; up to 2 requests after repair",
-      "runs": "every user message",
+      "runs": "after the decider loop only when result rows exist",
       "prompts": [
         {
           "title": "OBSERVER system",
@@ -1764,7 +1948,7 @@
           },
           "variables": [
             {
-              "name": "existing_content[:1500]",
+              "name": "debug.truncate(existing_content, 'MemoryUpdateAgent._llm_decide_duplicate: existing_content[:1500]', start=None, stop=1500)",
               "from": "Nearest existing vector document first 1500 characters"
             },
             {
@@ -1776,7 +1960,7 @@
               "from": "Existing metadata.timestamp"
             },
             {
-              "name": "new_content[:1500]",
+              "name": "debug.truncate(new_content, 'MemoryUpdateAgent._llm_decide_duplicate: new_content[:1500]', start=None, stop=1500)",
               "from": "Incoming content first 1500 characters"
             }
           ],
@@ -1809,11 +1993,11 @@
               "from": "Incoming knowledge topic"
             },
             {
-              "name": "existing[:2000]",
+              "name": "debug.truncate(existing, 'MemoryUpdateAgent._llm_merge: existing[:2000]', start=None, stop=2000)",
               "from": "Existing content first 2000 characters"
             },
             {
-              "name": "new_content[:2000]",
+              "name": "debug.truncate(new_content, 'MemoryUpdateAgent._llm_merge: new_content[:2000]', start=None, stop=2000)",
               "from": "New content first 2000 characters"
             }
           ],
@@ -6420,26 +6604,26 @@
       "carries": "hints + reason"
     },
     {
-      "id": "planner--executor",
+      "id": "planner--appplanner",
       "from": "planner",
-      "to": "executor",
-      "label": "step list",
+      "to": "appplanner",
+      "label": "one next request",
       "flows": [
         "tools"
       ],
-      "when": "nonempty plan",
-      "carries": "step list"
+      "when": "next decision",
+      "carries": "one validated app/action/request"
     },
     {
-      "id": "planner--observer",
+      "id": "planner--assistant-empty",
       "from": "planner",
-      "to": "observer",
-      "label": "empty results",
+      "to": "assistant",
+      "label": "done with no results",
       "flows": [
         "chat"
       ],
-      "when": "empty plan",
-      "carries": "empty results"
+      "when": "done in round one; Observer skipped",
+      "carries": "memory and direct answer context"
     },
     {
       "id": "executor--egress",
@@ -6527,7 +6711,7 @@
         "chat",
         "tools"
       ],
-      "when": "loop finishes or stops",
+      "when": "loop finishes or stops with result rows",
       "carries": "executed results"
     },
     {
@@ -8837,6 +9021,126 @@
       ],
       "when": "before incremental extraction",
       "carries": "current_profile JSON"
+    },
+    {
+      "id": "retrieve--planner",
+      "from": "retrieve",
+      "to": "planner",
+      "label": "retrieved memory",
+      "carries": "retrieved memory",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "tool path"
+    },
+    {
+      "id": "executor--appplanner",
+      "from": "executor",
+      "to": "appplanner",
+      "label": "done-so-far including lookups",
+      "carries": "readable summary with bounded untrusted results",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "each app planning round"
+    },
+    {
+      "id": "appplanner--egress",
+      "from": "appplanner",
+      "to": "egress",
+      "label": "validated literal call",
+      "carries": "validated literal call",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "tool path"
+    },
+    {
+      "id": "appplanner--actiongate",
+      "from": "appplanner",
+      "to": "actiongate",
+      "label": "call after egress check",
+      "carries": "call after egress check",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "tool path"
+    },
+    {
+      "id": "planner--assistant",
+      "from": "planner",
+      "to": "assistant",
+      "label": "planning errors or unsupported requests",
+      "carries": "planning errors or unsupported requests",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "tool path"
+    },
+    {
+      "id": "appplanner--observer",
+      "from": "appplanner",
+      "to": "observer",
+      "label": "questions and failure rows",
+      "carries": "unfinished work and any actual results",
+      "flows": [
+        "tools",
+        "chat"
+      ],
+      "when": "loop stops with result rows"
+    },
+    {
+      "id": "appplanner--planner",
+      "from": "appplanner",
+      "to": "planner",
+      "label": "finished request to done-so-far",
+      "carries": "finished request to done-so-far",
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "when": "successful request; fewer than six decisions"
+    },
+    {
+      "id": "executor--planner",
+      "from": "executor",
+      "to": "planner",
+      "label": "bounded untrusted result summary",
+      "carries": "bounded untrusted result summary",
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "when": "next decider round"
+    },
+    {
+      "id": "sessions--planner",
+      "from": "sessions",
+      "to": "planner",
+      "label": "last full assistant reply, capped at 4000 characters",
+      "carries": "last full assistant reply, capped at 4000 characters",
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "when": "each planning round"
+    },
+    {
+      "id": "sessions--appplanner",
+      "from": "sessions",
+      "to": "appplanner",
+      "label": "last full assistant reply, capped at 4000 characters",
+      "carries": "last full assistant reply, capped at 4000 characters",
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "when": "each planning round"
     }
   ],
   "settings": [
@@ -9164,8 +9468,8 @@
       "steps": [
         {
           "node": "planner",
-          "title": "Plan the work",
-          "what": "A model proposes up to five steps, or an empty plan when no tool is needed."
+          "title": "Decide the next request",
+          "what": "A model chooses one self-contained app request or done from the user request and done-so-far. At most six decisions; repeated requests stop."
         },
         {
           "node": "registry",
@@ -9173,9 +9477,14 @@
           "what": "Tool definitions describe allowed arguments, action types and which data leaves the phone."
         },
         {
+          "node": "appplanner",
+          "title": "Plan one app with earlier results",
+          "what": "A specialist sees only permitted tools and bounded untrusted results. Read-only rounds precede changes; questions and unsupported actions stop later requests."
+        },
+        {
           "node": "executor",
           "title": "Prepare each step",
-          "what": "Steps run in dependency order; references are replaced with earlier results. Missing or failed dependencies stop the work."
+          "what": "Literal calls run sequentially after scope, schemas and returned IDs are checked. At most eight calls and three planning rounds per app request."
         },
         {
           "node": "egress",
@@ -9215,9 +9524,14 @@
           "what": "A web search returns titles, links and snippets as untrusted evidence."
         },
         {
+          "node": "planner",
+          "title": "Decide again with the finished result",
+          "what": "A readable untrusted summary is passed back to the decider. Done ends the loop; failures and limits report unfinished work."
+        },
+        {
           "node": "observer",
           "title": "Read the actual results",
-          "what": "A model extracts supported facts from the returned tool results."
+          "what": "If result rows exist, extract supported facts once after the loop. With no results, skip this stage."
         },
         {
           "node": "assistant",

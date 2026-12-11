@@ -4,6 +4,7 @@
 所有模块共享这些数据结构。
 """
 
+from harness.debug import recorder as debug
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -77,7 +78,7 @@ class UserProfile:
         for name, value in self.to_prompt_dict().items():
             values = value if isinstance(value, list) else [value]
             if name == "research_history":
-                values = values[-5:]
+                values = debug.truncate(values, 'UserProfile.to_prompt_text: values[-5:]', start=-5, stop=None)
             kept = []
             label = name.replace('_', ' ').capitalize() + ": "
             size = len(label)

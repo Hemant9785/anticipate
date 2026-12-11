@@ -11,8 +11,8 @@ from harness.agent import hooks
 from harness.agent.egress import check_egress, private_memory_texts
 from harness.agent.idle import PrefetchExecutor, Prefilter
 from harness.agent.pipeline import AgentPipeline
-from harness.agent.registry import REGISTRY
-from harness.agent.stages import ActionGate, Executor, Gate, ToolPlanner, substitute_refs
+from harness.agent.registry import REGISTRY, app_tools
+from harness.agent.stages import ActionGate, Executor, Gate, ToolPlanner, AppPlanner, validate_call, substitute_refs
 from harness.apps.store import PhoneStore
 from harness.clock import phone_clock
 from memory.fact_store import FactStore
@@ -76,7 +76,11 @@ def test_retrieved_private_memory_reaches_action_gate_and_reject_blocks(tmp_path
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
             if "Current topic:" in text: return {}
-            if "Plan only" in text: return {"steps":[{"id":"s1","tool":"web_search","args":{"query":"Check VK-803"}}]}
+            if "Decide the single next step" in text:
+                items=[{"app":"web","action":"read","request":"Check VK-803 online"}]
+                progress=json.loads(messages[-1]["content"])["done_so_far"]
+                return {"next":items[0]} if items and progress=="None." else {"done":True}
+            if "Plan calls for this app" in text: return {"calls":[{"tool":"web_search","args":{"query":"Check VK-803"}}],"question":""}
             if "Summarize only" in text: return {"facts":[]}
             return {"memory_sufficient":True,"must_execute":True}
         def chat(self,*a,**k): self.calls+=1; return "Search was declined."
@@ -88,7 +92,7 @@ def test_retrieved_private_memory_reaches_action_gate_and_reject_blocks(tmp_path
     async def reject(card): cards.append(card);return {"decision":"reject"}
     result=asyncio.run(pipe.run("Check the reservation online",request_confirmation=reject))
     assert cards[0]["kind"]=="egress" and cards[0]["egress"]["source_memories"]
-    assert not result["tools_used"] and llm.calls==5
+    assert not result["tools_used"] and llm.calls==6
 
 
 @pytest.mark.parametrize("value", ["PK-448","Amara Dale"])
@@ -133,30 +137,39 @@ def step(tool="notes_delete",args=None,**extra):
     return {"id":"s1","tool":tool,"args":{"note_id":"n3"} if args is None else args,**extra}
 
 
-@pytest.mark.parametrize("plan", [None,[],{"steps":None},{"steps":{}},{"steps":"x"},{"steps":[None]},
-    {"steps":[step(tool=[])]},{"steps":[step(args={"note_id":{"id":"n3"}})]},
-    {"steps":[step(args={})]},{"steps":[step(args={"note_id":"n3","extra":True})]},
-    {"steps":[step(tool="web_search",args={"query":"violin","max_results":True})]},
-    {"steps":[step(tool="web_search",args={"query":"orchids","max_results":11})]},
-    {"steps":[step(depends_on="s0")]},{"steps":[step(depends_on=[[]])]},
-    {"steps":[step(depends_on=["s2"])]},{"steps":[step(),step()]},
-    {"steps":[step(args={"note_id":"{{s9.items.0.id}}"})]},
-    {"steps":[step(),step(tool="web_search",args={"query":None},id="s2")]},
-    {"steps":[step(id="s"+str(i)) for i in range(6)]},
-])
+@pytest.mark.parametrize("plan", [None,[], {"done":False}, {"done":1},
+    {"next":{}},{"next":[]},{"next":"x"},{"requests":[]},
+    {"next":{"app":[],"action":"read","request":"x"}},
+    {"next":{"app":"missing","action":"read","request":"x"}},
+    {"next":{"app":"notes","action":[],"request":"x"}},
+    {"next":{"app":"notes","action":"send","request":"x"}},
+    {"next":{"app":"notes","action":"read","request":""}},
+    {"done":True,"next":{"app":"notes","action":"read","request":"x"}}])
 def test_malformed_plan_never_crashes_or_keeps_partial_actions(plan):
     llm=Reply(plan)
     result=ToolPlanner(llm).run("Update the workshop schedule",[],phone_clock.iso())
-    assert result["steps"]==[] and result["error"] and llm.calls==1
+    assert "next" not in result and result["error"] and llm.calls==1
+
+
+@pytest.mark.parametrize("call", [None,step(tool=[]),step(args={"note_id":{"id":"n3"}}),
+    step(args={}),step(args={"note_id":"n3","extra":True}),
+    step(tool="web_search",args={"query":"violin","max_results":True}),
+    step(tool="web_search",args={"query":"orchids","max_results":11}),
+    step(tool="web_search",args={"query":None}),step(args={"note_id":"{{s9.items.0.id}}"})])
+def test_malformed_calls_never_validate(call):
+    assert validate_call(call,REGISTRY,{"s1":{"items":[{"id":"n3"}]}})
 
 
 @pytest.mark.parametrize("tool,args", [("calendar_create_event",{"title":"Robotics fair","date":"2027-05-09","start_time":"11:00"}),
     ("messages_send",{"to":"Elif","body":"Rehearsal starts at noon"}),
     ("web_search",{"query":"Mangrove restoration methods","max_results":3})])
-def test_valid_registry_plans_are_unchanged(tool,args):
-    plan={"steps":[step(tool,args)]}
-    assert ToolPlanner(Reply(plan)).run("Request",[],phone_clock.iso())=={"steps":[{**plan["steps"][0],"depends_on":[]}]}
-    assert ToolPlanner(Reply({"steps":[]})).run("A statement",[],phone_clock.iso())=={"steps":[]}
+def test_valid_registry_calls_are_unchanged(tool,args):
+    request={"app":REGISTRY[tool]["app"],"action":REGISTRY[tool]["action"],"request":"Do the requested task"}
+    assert ToolPlanner(Reply({"next":request})).run("Request",[],phone_clock.iso())=={"next":request}
+    plan={"calls":[{"tool":tool,"args":args}],"question":""}
+    assert AppPlanner(Reply(plan)).run("Request",[],phone_clock.iso(),request,[])==plan
+    assert validate_call(plan["calls"][0],app_tools(request),{}) is None
+    assert ToolPlanner(Reply({"done":True})).run("A statement",[],phone_clock.iso())=={"done":True}
 
 
 @pytest.mark.parametrize("tool,key", [("notes_delete","note_id"),("calendar_delete_event","event_id"),("alarm_delete","alarm_id"),("reminder_delete","reminder_id")])
@@ -173,9 +186,7 @@ def test_missing_or_ambiguous_reference_never_selects_another_item(tool,key):
         substitute_refs("{{s1.items.8.id}}",outputs)
 
 
-def test_reference_dependency_is_inferred_and_bad_approved_args_do_not_execute():
-    plan={"steps":[step("notes_get",{}),step("notes_delete",{"note_id":"{{s1.items.0.id}}"},id="s2")]}
-    assert ToolPlanner(Reply(plan)).run("Delete a note",[],phone_clock.iso())["steps"][1]["depends_on"]==["s1"]
+def test_bad_approved_args_do_not_execute():
     assert not Executor({"notes_delete":lambda **k:pytest.fail("Invalid edit executed")}).run_step(
         step(args={"note_id":7}),{},prepared=True)["ok"]
 
@@ -205,7 +216,11 @@ def test_memory_sufficient_explicit_action_and_live_request_execute_existing_too
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
             if "Current topic:" in text:return {}
-            if "Plan only" in text:return {"steps":[step(tool,args)]}
+            if "Decide the single next step" in text:
+                items=[{"app":REGISTRY[tool]["app"],"action":REGISTRY[tool]["action"],"request":"Requested task"}]
+                progress=json.loads(messages[-1]["content"])["done_so_far"]
+                return {"next":items[0]} if items and progress=="None." else {"done":True}
+            if "Plan calls for this app" in text:return {"calls":[{"tool":tool,"args":args}],"question":""}
             if "Summarize only" in text:return {"facts":[]}
             return {"memory_sufficient":True,"must_execute":True}
         def chat(self,*a,**k): self.calls+=1;return "Tool result"
@@ -215,7 +230,7 @@ def test_memory_sufficient_explicit_action_and_live_request_execute_existing_too
     pipe._write_memory=lambda *a:{};pipe._save_conversation=lambda *a:None
     async def approve(card):return {"decision":"approve"}
     result=asyncio.run(pipe.run("Set the equipment reminder" if tool=="reminder_create" else "Which alarms are enabled now?",request_confirmation=approve))
-    assert result["tools_used"]==[tool] and calls==[args] and llm.calls==5
+    assert result["tools_used"]==[tool] and calls==[args] and llm.calls==7
 
 
 def test_all_setting_types_ranges_and_threshold_relationships(server):
@@ -267,17 +282,16 @@ def test_several_none_or_missing_index_never_pick_an_item(result, ref):
     assert substitute_refs({"x": "{{s1." + ref + "}}"}, {"s1": result}, missing)["x"] == "" and missing
 
 
-def test_stray_words_in_a_plan_are_ignored_but_bad_steps_still_reject():
-    from harness.agent.stages import ToolPlanner
-    step = {"id": "s1", "tool": "alarm_create", "args": {"time": "05:45"}}
+def test_stray_words_cannot_hide_extra_decisions_or_bad_requests():
+    request={"app":"alarms","action":"create","request":"Set an alarm at 05:45"}
+    assert ToolPlanner(Reply({"next":request})).run("set an alarm",[],"")=={"next":request}
+    for decision in ({"next":[request,"action"]},{"next":request,"action":"read"},
+                     {"next":{**request,"app":"missing"}}, {"next":request,"done":True}):
+        bad=ToolPlanner(Reply(decision)).run("set an alarm",[],"")
+        assert "next" not in bad and bad["error"]
 
-    class Fake:
-        def __init__(self, steps): self.steps = steps
-        def chat_json(self, messages, **kwargs): return {"steps": self.steps}
 
-    plan = ToolPlanner(Fake([step, "depends_on"])).run("set an alarm", [], "")
-    assert [s["tool"] for s in (plan if isinstance(plan, list) else plan["steps"])] == ["alarm_create"]
-    for steps in (["alarm_create"], [step, None], [{**step, "tool": "no_such_tool"}, "x"]):
-        bad = ToolPlanner(Fake(steps)).run("set an alarm", [], "")
-        assert not (bad if isinstance(bad, list) else bad["steps"])
+@pytest.mark.parametrize("plan",[{},{"next":None},{"done":True,"next":None}])
+def test_empty_decisions_mean_done(plan):
+    assert ToolPlanner(Reply(plan)).run("thanks",[],"")=={"done":True}
 

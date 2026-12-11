@@ -172,7 +172,7 @@ def resolve_ref(ref: dict, root: Path = ROOT) -> dict:
 
 def placeholders(text: str) -> set[str]:
     """Simple .format names and source f-string expressions, excluding JSON braces."""
-    return set(re.findall(r"(?<!\{)\{([A-Za-z_]\w*(?:\[[^{}\n]+\]|\([^{}\n]*\))?)\}(?!\})", text))
+    return set(re.findall(r"(?<!\{)\{([A-Za-z_]\w*(?:\.\w+)*(?:\[[^{}\n]+\]|\([^{}\n]*\))?)\}(?!\})", text))
 
 
 def iter_refs(value, location="root"):

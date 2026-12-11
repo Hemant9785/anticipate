@@ -8,6 +8,7 @@ SQLite 知识索引。
 - 合并历史记录
 """
 
+from harness.debug import recorder as debug
 import json
 import sqlite3
 from datetime import datetime, timedelta
@@ -292,7 +293,7 @@ class KnowledgeIndex:
                     record.get("source_url", ""),
                     record.get("source_type", "web_search"),
                     record.get("title", ""),
-                    record.get("summary_preview", "")[:200],
+                    debug.truncate(record.get("summary_preview", ""), 'Knowledge index record preview', stop=200),
                     KnowledgeStatus.ACTIVE.value,
                     now,
                     now,
@@ -374,7 +375,7 @@ class KnowledgeIndex:
 
         if summary_preview is not None:
             updates.append("summary_preview = ?")
-            values.append(summary_preview[:200])
+            values.append(debug.truncate(summary_preview, 'Knowledge index preview', stop=200))
 
         if source_url is not None:
             updates.append("source_url = ?")
@@ -694,7 +695,7 @@ class KnowledgeIndex:
                     record.get("source_url", ""),
                     "deep_research",
                     record.get("title", ""),
-                    record.get("summary_preview", "")[:200],
+                    debug.truncate(record.get("summary_preview", ""), 'Knowledge index record preview', stop=200),
                     KnowledgeStatus.ACTIVE.value,
                     now,
                     now,

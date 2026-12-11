@@ -793,7 +793,7 @@ async function renderSettings(p, seq) {
   const fill = st => {
     if (stale(seq) || !$('#settings-top')) return;
     const ok = st.status.reachable && st.status.model_available;
-    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic follow-ups before suggesting<input name="suggest_topic_followups" type="number" min="1" step="1" required value="${esc(st.suggest_topic_followups ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
+    $('#settings-top').innerHTML = `<div id="settings-status" class="${ok ? 'status-note' : 'warning'}">${esc(st.status.warning || 'Ollama connected · model available')}</div>${st.embedding_warning ? `<div class="warning">${esc(st.embedding_warning)}</div>` : ''}<form id="settings-form" class="settings-grid"><label class="wide">Ollama endpoint<input name="endpoint" value="${esc(st.endpoint)}"></label><label>Model<span style="display:flex;gap:6px"><select name="model" id="model-select"><option>${esc(st.model)}</option></select><button type="button" class="btn" data-act="fetch-models">Fetch</button></span></label><label>Embedding model<input name="embedding_model" value="${esc(st.embedding_model)}"></label><label>Temperature<input name="temperature" type="number" min="0" max="2" step="0.1" value="${st.temperature}"></label><label>Context window (num_ctx)<input name="num_ctx" type="number" min="512" step="512" value="${st.num_ctx}"></label><label class="wide toggle"><input type="checkbox" name="auto_approve_write_self" ${st.auto_approve_write_self ? 'checked' : ''}> Auto-approve write_self actions</label><label class="wide toggle"><input type="checkbox" name="debug_trace" ${st.debug_trace !== false ? 'checked' : ''}> Record debug runs</label><label class="wide toggle"><input type="checkbox" name="suggest_enabled" ${st.suggest_enabled ? 'checked' : ''}> Capability suggestions</label><label>Topic follow-ups before suggesting<input name="suggest_topic_followups" type="number" min="1" step="1" required value="${esc(st.suggest_topic_followups ?? 2)}"></label><label>Capabilities to consider<input name="suggest_top_k" type="number" min="1" max="10" step="1" required value="${esc(st.suggest_top_k ?? 4)}"></label><div class="wide"><button class="primary">Save settings</button> <span class="hint">For embeddings run <code>ollama pull nomic-embed-text</code>; otherwise memory uses Chroma’s default embedder.</span></div></form>`;
   };
   if (s) fill(s); loadSettings().then(fill).catch(e => { $('#settings-top') && ($('#settings-top').innerHTML = `<div class="warning">${esc(e.message)}</div>`); });
 }
@@ -808,7 +808,7 @@ actions['fetch-models'] = b => busy(b, async () => {
 $('#panel').addEventListener('submit', async e => {
   if (e.target.id !== 'settings-form') return; e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target)); d.temperature = Number(d.temperature); d.num_ctx = Number(d.num_ctx); d.auto_approve_write_self = e.target.elements.auto_approve_write_self.checked;
-  d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_followups = Number(d.suggest_topic_followups); d.suggest_top_k = Number(d.suggest_top_k);
+  d.debug_trace = e.target.elements.debug_trace.checked; d.suggest_enabled = e.target.elements.suggest_enabled.checked; d.suggest_topic_followups = Number(d.suggest_topic_followups); d.suggest_top_k = Number(d.suggest_top_k);
   if (!Number.isInteger(d.suggest_topic_followups) || d.suggest_topic_followups < 1 || !Number.isInteger(d.suggest_top_k) || d.suggest_top_k < 1 || d.suggest_top_k > 10) return toast('Use whole numbers: topic follow-ups at least 1, capabilities from 1 to 10', 'error');
   await busy(e.target.querySelector('.primary'), async () => { const out = await put('/api/settings', d); state.settings = { ...state.settings, ...out }; toast('Settings saved', 'success'); status(out.status); });
 });
@@ -831,17 +831,18 @@ function renderMd(text) {
 }
 const traceBtn = n => `<button class="trace-link">Agent trace · ${n} stages</button>`;
 function scrollChat() { const m = $('#messages'); m.scrollTop = m.scrollHeight; }
-function addMessage(role, content, trace) {
+function addMessage(role, content, trace, runId) {
   const d = document.createElement('div'); d.className = 'message ' + role;
   d.innerHTML = (role === 'assistant' ? renderMd(content) : esc(content)) + (trace ? traceBtn(trace.length) : '');
-  if (trace) d.querySelector('.trace-link').onclick = () => showTrace(trace);
+  if (trace) d.querySelector('.trace-link').onclick = () => showTrace(trace, runId);
   $('#messages').append(d); scrollChat(); return d;
 }
 function resetChat() { clearSuggestion(); state.session = localStorage.proactSession = crypto.randomUUID(); $('#messages').innerHTML = ''; $('#trace-drawer').classList.add('hidden'); }
-function showTrace(trace) {
+function showTrace(trace, runId) {
   const d = $('#trace-drawer');
   d.innerHTML = `<div class="panel-title"><h2>Agent trace</h2><button class="quiet" data-close-trace>Close</button></div>${trace.map(t => `<details class="trace-event" open><summary>${esc(t.stage)} · ${t.ms} ms · ${t.llm_calls} LLM calls</summary><b>Input</b><pre>${esc(JSON.stringify(t.input, null, 2))}</pre><b>Output</b><pre>${esc(JSON.stringify(t.output, null, 2))}</pre></details>`).join('')}`;
-  d.classList.remove('hidden'); d.querySelector('[data-close-trace]').onclick = () => d.classList.add('hidden');
+  if (runId) { const link = document.createElement('a'); link.href = '/debug#' + encodeURIComponent(runId); link.textContent = 'Open this run in Debug'; d.prepend(link); }
+    d.classList.remove('hidden'); d.querySelector('[data-close-trace]').onclick = () => d.classList.add('hidden');
 }
 const working = stage => `<div class="working"><span class="dots"><i></i><i></i><i></i></span><span>${stage ? 'Working · ' + esc(stage) : 'Thinking…'}</span></div>`;
 
@@ -856,8 +857,8 @@ async function sendChat(text) {
     $('#chat-send').disabled = false; $('#chat-send').classList.remove('spin');
   };
   addMessage('user', text); $('#chat-input').value = ''; $('#chat-send').disabled = true; $('#chat-send').classList.add('spin');
-  const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [];
-  const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace); };
+  const assistant = addMessage('assistant', ''); assistant.innerHTML = working(''); let trace = [], runId = null;
+  const bindTrace = () => { const b = assistant.querySelector('.trace-link'); if (b) b.onclick = () => showTrace(trace, runId); };
   try {
     const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, session_id: state.session }) });
     if (!r.ok) throw Error((await r.json().catch(() => ({}))).detail || r.statusText);
@@ -871,9 +872,9 @@ async function sendChat(text) {
         if (state.session === suggestionSession && chatTurn === state.chatTurn) {
           if (e.type === 'suggestion') showSuggestion(e.suggestion);
         }
-        if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace); }
+        if (e.type === 'trace') { trace.push(e.trace); assistant.innerHTML = working(e.trace.stage) + traceBtn(trace.length); bindTrace(); if (!$('#trace-drawer').classList.contains('hidden')) showTrace(trace, runId); }
         if (e.type === 'confirmation') renderConfirmation(assistant, e);
-        if (e.type === 'final') { replied = true; releaseChat(); trace = e.trace || []; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
+        if (e.type === 'final') { runId = e.debug_run_id; replied = true; releaseChat(); trace = e.trace || []; assistant.innerHTML = renderMd(e.answer) + traceBtn(trace.length); bindTrace(); }
         if (e.type === 'error' && !replied) assistant.innerHTML = `<span style="color:var(--bad)">Error: ${esc(e.error)}</span>`;
         scrollChat();
       }
@@ -957,7 +958,7 @@ async function init() {
   $$('#tabs [data-tab]').forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === state.tab); b.tabIndex = b.dataset.tab === state.tab ? 0 : -1; });
   renderTab();                                                           // never wait on /api/settings (slow)
   loadSettings().then(() => { if (state.tab === 'settings') refresh(); }).catch(e => toast('Settings: ' + e.message, 'error'));
-  api('/api/history/' + state.session).then(h => { for (const m of h.messages || []) addMessage(m.role, m.content, m.trace); }).catch(fail);
+  api('/api/history/' + state.session).then(h => { for (const m of h.messages || []) addMessage(m.role, m.content, m.trace, m.debug_run_id); }).catch(fail);
   refreshClock(); setInterval(refreshClock, 2500);
   setInterval(() => loadSettings(true).catch(() => { }), 60000);
   loadProposedBadge();

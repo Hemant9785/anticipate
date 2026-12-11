@@ -1,4 +1,5 @@
 """Metadata and retirement rules shared by knowledge writers and the harness."""
+from harness.debug import recorder as debug
 import hashlib
 import json
 from datetime import datetime
@@ -103,5 +104,5 @@ def retire_volatile(memory, *, app=None, source_id=None, now=None):
                 text = meta.get("full_content") or content
                 index.insert({"id": ident, "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                               "topic": meta.get("topic", ""), "source_url": meta.get("source_url", ""),
-                              "source_type": meta.get("source_type", "web_search"), "summary_preview": content[:200]})
+                              "source_type": meta.get("source_type", "web_search"), "summary_preview": debug.truncate(content, 'Knowledge repair preview', stop=200)})
     return retired

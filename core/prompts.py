@@ -20,6 +20,8 @@ List of topics the user has previously discussed:
 
 User's new message: {new_message}
 
+A message that only refers back to the previous answer or asks to act on it stays on the current topic.
+
 Determine:
 1. Whether the user's new message is still about the current topic
 2. If not, whether it returns to a previously discussed topic

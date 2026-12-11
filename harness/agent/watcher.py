@@ -4,6 +4,7 @@ from datetime import datetime
 from harness.clock import phone_clock
 from harness.agent.loops import rows,put
 from harness.agent.prompts_p2 import REPLY_CLASSIFIER
+from harness.debug import recorder as debug
 
 def _date_time(value,format):
     """Validate model fields without guessing or repairing their meaning."""
@@ -14,7 +15,9 @@ def _date_time(value,format):
     except ValueError:return ""
 
 
+@debug.record_step("IncomingReply", skip=("store","llm","notify"))
 def on_incoming_message(store,llm,message,notify=lambda x:None):
+    debug.handoff("store:phone app", "message", "IncomingReply", message)
     if message.get("direction")!="incoming":return []
     made=[]
     for loop in rows(store,"open_loops"):
@@ -47,6 +50,8 @@ def on_incoming_message(store,llm,message,notify=lambda x:None):
         artifact={"id":uuid.uuid4().hex,"loop_id":loop["id"],"kind":kind,"payload":payload,"summary":summary,"status":"proposed","created_at":phone_clock.iso(),"classification":loop["last_classification"]}
         loop["linked_artifact_hint"]=artifact["id"];put(store,"open_loops",loop)
         put(store,"proposed_artifacts",artifact);made.append(artifact);notify({"id":artifact["id"],"type":"proposed","text":summary,"artifact_id":artifact["id"],"created_at":phone_clock.iso()})
+        debug.handoff("IncomingReply", "output", "store:proposals", artifact)
+        debug.handoff("IncomingReply", "output", "screen", summary)
     return made
 
 def check_timeouts(store,notify=lambda x:None):

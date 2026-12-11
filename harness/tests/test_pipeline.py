@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from harness.agent.pipeline import AgentPipeline
 from harness.apps.store import PhoneStore
@@ -10,7 +11,11 @@ class FakeLLM:
         self.calls+=1
         prompt=" ".join(m["content"] for m in messages)
         if "Current topic:" in prompt:return {"is_same_topic":True,"new_topic":"General"}
-        if "Plan only" in prompt:return {"steps":[{"id":"s1","tool":"reminder_create","args":{"text":"Call Mom","due_datetime":"2026-12-10T18:00"},"depends_on":[]}]}
+        if "Decide the single next step" in prompt:
+            items=[{"app":"reminders","action":"create","request":"Call Mom tomorrow"}]
+            progress=json.loads(messages[-1]["content"])["done_so_far"]
+            return {"next":items[0]} if items and progress=="None." else {"done":True}
+        if "Plan calls for this app" in prompt:return {"calls":[{"tool":"reminder_create","args":{"text":"Call Mom","due_datetime":"2026-12-10T18:00"}}],"question":""}
         if "Summarize only supported" in prompt:return {"facts":[{"text":"A reminder was set to call Mom.","tier":"durable"}]}
         return {"profile_updates":{},"extracted_facts":[]}
     def chat(self,messages,**kwargs):return "I added a reminder to call Mom."
@@ -34,7 +39,7 @@ def test_pipeline_end_to_end_with_confirmation(tmp_path):
     pipe=AgentPipeline(llm,store,lambda:{"model":"fake","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False},memory=mem,web_search=lambda **k:{"ok":True,"results":[]})
     result=asyncio.run(pipe.run("Remind me to call Mom tomorrow",emit=emit,request_confirmation=confirm))
     assert result["answer"]=="I added a reminder to call Mom."
-    assert [x["stage"] for x in result["trace"]]==["TopicMonitor","Gate","ToolPlanner","ActionGate","Executor","Observer","Assistant","MemoryWriter"]
+    assert [x["stage"] for x in result["trace"]]==["TopicMonitor","Gate","ToolPlanner","AppPlanner","ActionGate","Executor","ToolPlanner","Observer","Assistant","MemoryWriter"]
     assert cards[0]["tool"]=="reminder_create"
     assert store.list("reminders")["items"][0]["text"]=="Call Mom"
     assert mem.writes
@@ -56,7 +61,7 @@ def test_empty_plan_is_answered_directly_not_with_a_canned_failure(tmp_path):
     class NoToolLLM(FakeLLM):
         def chat_json(self,messages,**kwargs):
             prompt=" ".join(m["content"] for m in messages)
-            if "Plan only" in prompt or "question" in prompt and "tools" in prompt:return {"steps":[]}
+            if "Decide the single next step" in prompt:return {"done":True}
             return super().chat_json(messages,**kwargs)
         def chat(self,messages,**kwargs):return "15% of 2,400 is 360."
     store=PhoneStore(tmp_path/"phone.db")

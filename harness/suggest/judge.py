@@ -3,6 +3,7 @@ import json
 
 from .catalog import capability_card, combo_key
 from .prompts import CAPABILITY_SUGGESTER
+from harness.debug import recorder as debug
 
 DEFAULTS = dict(suggest_pattern_max_chars=1000, suggest_user_msg_max_chars=240,
                 suggest_agent_prompt_max_chars=4000)
@@ -12,6 +13,7 @@ class Judge:
     def __init__(self, llm):
         self.llm = llm
 
+    @debug.record_step("SuggesterJudge")
     def run(self, inputs):
         try:
             cards = inputs["capabilities"]
@@ -19,6 +21,8 @@ class Judge:
                       for key in ("topic", "followups", "recent", "user_query", "assistant_response", "tools_used", "user_profile", "declined")}
             fields["now"] = inputs.get("now", "")
             fields["capability_cards"] = "\n".join(capability_card(c) for c in cards)
+            for key, value in fields.items():
+                debug.handoff("SuggesterRetrieval", "capabilities" if key=="capability_cards" else key, "SuggesterJudge", value)
             options = {"before_call": inputs["before_call"]} if "before_call" in inputs else {}
             result = self.llm.chat_json([{"role": "user", "content": CAPABILITY_SUGGESTER.format(**fields)}], **options)
             if not isinstance(result, dict) or type(result.get("suggest")) is not bool:

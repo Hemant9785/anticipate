@@ -4,6 +4,7 @@
 基于 JSON 文件存储用户提到的事实/实体信息。
 """
 
+from harness.debug import recorder as debug
 import json
 from copy import deepcopy
 from datetime import datetime
@@ -72,6 +73,7 @@ class FactStore:
         atomic_write_json(self.file_path, data)
 
     @store_access
+    @debug.record_step('FactStored', store='facts')
     def add_fact(self, fact: UserFact) -> None:
         """
         添加或更新事实。
@@ -101,6 +103,7 @@ class FactStore:
         self._save()
 
     @store_access
+    @debug.record_step('FactsValidation', store='facts')
     def add_facts_from_extraction(
         self,
         facts_data: List[Dict[str, Any]],
@@ -123,9 +126,11 @@ class FactStore:
         count = 0
         for fact_dict in facts_data:
             if not isinstance(fact_dict, dict) or not isinstance(fact_dict.get("entity"), str):
+                debug.note("Fact rejected", {"fact":fact_dict,"reason":"Fact must have a string entity"})
                 continue
             entity = fact_dict["entity"].strip()
             if not entity:
+                debug.note("Fact rejected", {"fact":fact_dict,"reason":"Empty entity"})
                 continue
 
             fact = UserFact(

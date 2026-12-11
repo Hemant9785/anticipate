@@ -4,6 +4,7 @@
 基于 JSON 文件存储用户画像信息。
 """
 
+from harness.debug import recorder as debug
 import json
 from copy import deepcopy
 from datetime import datetime
@@ -95,6 +96,7 @@ class ProfileStore:
         return self._profile
 
     @store_access
+    @debug.record_step('ProfileSave', store='profile')
     def save(self, profile: UserProfile) -> None:
         """
         保存用户画像。
@@ -123,41 +125,52 @@ class ProfileStore:
         operations = []
         for name, raw in updates.items():
             if name not in PROFILE_SCALAR_FIELDS + PROFILE_LIST_FIELDS:
+                debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Unknown profile field"})
                 continue
             if isinstance(raw, list) and any(isinstance(item, dict) and "op" in item for item in raw):
                 for item in raw:
                     if isinstance(item, dict) or isinstance(item, str):
                         operations.extend(ProfileStore._validate_values({name: item}))
+                    else:debug.note("Profile field rejected", {"field":name,"value":item,"reason":"Operation must be an object or string"})
                 continue
             is_list = name in PROFILE_LIST_FIELDS
             explicit = isinstance(raw, dict)
             change = dict(raw) if explicit else {"op": "append" if is_list else "replace", "value": raw}
             if not explicit and (raw is None or raw == "" or raw == []):
+                debug.note("Profile field ignored", {"field":name,"reason":"Legacy empty value means no change"})
                 continue  # Legacy empty values still mean no change.
             if set(change) - {"op", "value", "confidence", "source"}:
+                debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Unknown operation fields"})
                 continue
             op = change.get("op")
             if not isinstance(op, str) or op not in {"append", "replace", "remove", "clear"} or (op == "append" and not is_list):
+                debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Unsupported operation for this field"})
                 continue
             if "confidence" in change or "source" in change:
                 if change.get("confidence") not in ("confirmed", "inferred") or not isinstance(change.get("source"), str) or not change["source"].strip():
+                    debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Invalid confidence or missing evidence source"})
                     continue
             value = change.get("value")
             if op == "clear":
                 if value is not None:
+                    debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Clear requires a null value"})
                     continue
             elif is_list:
                 if isinstance(value, str):
                     value = [value]  # Existing callers may append a single string.
                 if not isinstance(value, list):
+                    debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Expected a string or list"})
                     continue
                 cleaned = _deduplicate([item for item in value if isinstance(item, str) and item.strip()])
                 if value and not cleaned:
+                    debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"No valid nonempty strings"})
                     continue  # An invalid replacement must not accidentally clear a field.
                 value = cleaned
             elif not isinstance(value, str):
+                debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Expected a string"})
                 continue
             elif op == "remove" and not value.strip():
+                debug.note("Profile field rejected", {"field":name,"value":raw,"reason":"Cannot remove an empty value"})
                 continue
             else:
                 value = value.strip()
@@ -165,6 +178,7 @@ class ProfileStore:
         return operations
 
     @store_access
+    @debug.record_step('ProfileWrite', store='profile')
     def update(self, updates: Dict[str, Any]) -> UserProfile:
         """Legacy strings/lists append or set; field objects support append/replace/remove/clear.
 
@@ -189,6 +203,7 @@ class ProfileStore:
                 replacement_keys = {_entry_key(v) for v in value} if is_list and op == "replace" else set()
                 protected = bool(confirmed_keys - replacement_keys) if is_list else bool(confirmed_keys)
                 if op != "replace" or protected:
+                    debug.note("Profile write rejected", {"field":name,"change":change,"reason":"Inferred update cannot erase confirmed evidence"})
                     continue
             if is_list:
                 current = _deduplicate(current)

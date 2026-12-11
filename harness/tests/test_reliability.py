@@ -1,4 +1,5 @@
 """Batch 6: offline clocks, workers, migrations and recovery across varied domains."""
+from harness.tests.planning_helpers import decisions
 import asyncio
 import json
 import sqlite3
@@ -289,7 +290,8 @@ def test_all_inline_deliveries_render_and_no_profile_is_invented(store,clock,mon
     monkeypatch.setattr(hooks,"on_turn_start",worker.take_inline)
     monkeypatch.setattr(hooks,"on_turn_end",lambda **kw:None)
     monkeypatch.setattr(stages.Gate,"run",lambda *a,**kw:{"answerable":path=="memory"})
-    monkeypatch.setattr(stages.ToolPlanner,"run",lambda *a,**kw:{"steps":[{"id":"s1","tool":"notes_get","args":{}}] if path=="tools" else []})
+    monkeypatch.setattr(stages.ToolPlanner,"run",decisions([{"app":"notes","action":"read","request":"Read notes"}] if path=="tools" else []))
+    monkeypatch.setattr(stages.AppPlanner,"run",lambda *a,**kw:{"calls":[{"tool":"notes_get","args":{}}],"question":""})
     class Model:
         def __init__(self):self.prompts=[]
         def chat(self,messages,**kw):self.prompts.extend(m["content"] for m in messages);return "Here is the answer"

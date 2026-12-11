@@ -1,4 +1,5 @@
 """Offline 4.1 matching regressions: ordinary research versus private copies."""
+from harness.tests.planning_helpers import decisions
 import asyncio
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from harness.agent.egress import check_egress, private_memory_texts, private_tex
 from harness.agent.idle import PrefetchExecutor, Prefilter
 from harness.agent.pipeline import AgentPipeline
 from harness.agent.registry import REGISTRY
-from harness.agent.stages import Gate, Observer, ToolPlanner, TopicMonitor
+from harness.agent.stages import Gate, Observer, ToolPlanner, AppPlanner, TopicMonitor
 from harness.apps.store import PhoneStore
 
 
@@ -136,8 +137,8 @@ def test_chat_action_gate_uses_shared_matching(tmp_path, monkeypatch, query):
     monkeypatch.setattr(TopicMonitor, "run", lambda *a: {})
     monkeypatch.setattr(Gate, "run", lambda *a: {"answerable": False})
     monkeypatch.setattr(Observer, "run", lambda *a: {"facts": []})
-    monkeypatch.setattr(ToolPlanner, "run", lambda *a: {"steps": [
-        {"id": "s1", "tool": "web_search", "args": {"query": query}}]})
+    monkeypatch.setattr(ToolPlanner, "run", decisions([{"app":"web","action":"read","request":"Research this online"}]))
+    monkeypatch.setattr(AppPlanner, "run", lambda *a: {"calls":[{"tool":"web_search","args":{"query":query}}],"question":""})
     records = ORDINARY + [UserFact("Record", "event", {"note": NOTE, "phone": "9876543210",
                                                    "email": "mira.rao@example.org"})]
     calls = []

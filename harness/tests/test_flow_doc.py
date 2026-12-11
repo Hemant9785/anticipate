@@ -59,13 +59,13 @@ def test_required_scenarios_and_trace_event_shapes(documents):
 def test_checklist_prompt_and_rule_sources_are_present(documents):
     flow, _ = documents
     nodes = {n["id"]: n for n in flow["nodes"]}
-    assert {"tm", "gate", "planner", "observer", "assistant", "profile", "dedupe", "critic", "predictor",
+    assert {"tm", "gate", "planner", "appplanner", "observer", "assistant", "profile", "dedupe", "critic", "predictor",
             "evaluator", "searchplanner", "report", "content_summary", "pushscore", "loops", "classifier",
             "suggest_topics", "suggest_catalog", "suggest_retrieval", "suggest_judge", "suggest_state",
             "suggest_service", "suggest_chip", "suggest_accept"} <= nodes.keys()
     names = {entry["ref"].get("name") for _, entry in build.iter_refs(flow)}
     assert {"INJECTION", "REF", "LIVE_SOURCE_NOTE", "DEFAULTS", "CAPABILITY_SUGGESTER",
-            "TOOL_PLANNER", "OBSERVER", "LOOP_INTENT", "REPLY_CLASSIFIER"} <= names
+            "TOOL_PLANNER", "APP_PLANNER", "OBSERVER", "LOOP_INTENT", "REPLY_CLASSIFIER"} <= names
     catalog_files = {p.relative_to(build.ROOT).as_posix() for p in (build.FLOW_DIR.parent / "harness/suggest/catalog").glob("*.json")}
     referenced_files = {entry["ref"]["file"] for _, entry in build.iter_refs(flow)}
     assert catalog_files <= referenced_files
@@ -92,6 +92,26 @@ def test_gate_examples_match_current_wrapper(documents):
             inp = step["io"]["input"]
             actual = Gate(planning_agent=Planning()).run(inp["query"], inp["memories"], inp["now"])
             assert actual == verdict
+
+
+def test_flow_documents_result_driven_decisions_and_planner_context(documents):
+    flow,scenarios=documents
+    nodes={node["id"]:node for node in flow["nodes"]}
+    edges={edge["id"]:edge for edge in flow["edges"]}
+    assert edges["planner--appplanner"]["when"]=="next decision"
+    assert edges["appplanner--planner"]["to"]=="planner"
+    assert edges["planner--assistant-empty"]["to"]=="assistant"
+    assert "no result rows" in nodes["observer"]["details"]
+    assert {"last_assistant_reply","done_so_far"} <= {
+        var["name"] for var in nodes["planner"]["prompts"][1]["variables"]}
+    assert {"last_reply","done_so_far"} <= {
+        var["name"] for var in nodes["appplanner"]["prompts"][1]["variables"]}
+    story=next(story for story in scenarios["scenarios"] if story["id"]=="egress")
+    decisions=[step["io"] for step in story["steps"] if step["io"]["node"]=="planner"]
+    assert decisions[0]["input"]["done_so_far"]=="None."
+    assert 'Result (untrusted data)' in decisions[1]["input"]["done_so_far"]
+    assert 'Project Juniper' in decisions[1]["input"]["done_so_far"]
+    assert decisions[-1]["output"]["output"]=={"done":True}
 
 
 def test_rohan_loop_and_proposal_examples_match_real_shapes(tmp_path, monkeypatch, documents):

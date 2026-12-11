@@ -7,6 +7,7 @@ ChromaDB 向量存储。
 - preferences: 用户偏好
 """
 
+from harness.debug import recorder as debug
 import uuid
 import json
 from datetime import datetime
@@ -242,6 +243,7 @@ class VectorStore:
 
     # ==================== 写入方法 (仅供 MemoryUpdateAgent 调用) ====================
 
+    @debug.record_step('KnowledgeWrite', store='knowledge')
     def add_knowledge(
         self,
         doc_id: str,
@@ -267,6 +269,7 @@ class VectorStore:
             metadatas=[filtered_metadata],
         )
 
+    @debug.record_step('ConversationIndexWrite', store='conversations')
     def add_conversation(
         self,
         doc_id: str,
@@ -303,6 +306,7 @@ class VectorStore:
         if obsolete:
             self._conversations.delete(ids=obsolete)
 
+    @debug.record_step('PreferenceWrite', store='profile')
     def add_preference(
         self,
         doc_id: str,
@@ -327,6 +331,7 @@ class VectorStore:
             metadatas=[filtered_metadata],
         )
 
+    @debug.record_step("MemoryDelete")
     def delete(self, doc_id: str, collection: str) -> bool:
         """
         从指定集合中删除文档。
@@ -342,11 +347,13 @@ class VectorStore:
             col = self._get_collection(collection)
             if col:
                 col.delete(ids=[doc_id])
+                debug.handoff(debug.current_step.get(), "output", "store:"+collection, {"deleted":doc_id})
                 return True
         except Exception:
             pass
         return False
 
+    @debug.record_step('KnowledgeUpdate', store='knowledge')
     def update(
         self,
         doc_id: str,
@@ -419,7 +426,7 @@ class VectorStore:
             if isinstance(value, (str, int, float, bool)):
                 # 限制字符串长度以避免 ChromaDB 限制
                 if isinstance(value, str) and len(value) > 10000:
-                    filtered[key] = value[:10000]
+                    filtered[key] = debug.truncate(value, "Knowledge metadata: "+key, stop=10000)
                     filtered[f"{key}_truncated"] = True
                 else:
                     filtered[key] = value

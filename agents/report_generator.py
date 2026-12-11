@@ -4,6 +4,7 @@
 基于搜索结果生成调研报告。
 """
 
+from harness.debug import recorder as debug
 from typing import List, Optional
 
 from core.config import AgentModelConfig
@@ -32,6 +33,7 @@ class ReportGeneratorAgent(BaseAgent):
         """
         super().__init__(config, llm_client)
 
+    @debug.record_step('ReportGenerator')
     def run(
         self,
         topic: str,
@@ -94,7 +96,7 @@ class ReportGeneratorAgent(BaseAgent):
                 # 截断过长的内容
                 content = source.full_content
                 if len(content) > 3000:
-                    content = content[:3000] + "..."
+                    content = debug.truncate(content, 'ReportGeneratorAgent._format_sources: content[:3000]', start=None, stop=3000) + "..."
                 results_text += f"Content:\n{content}\n\n"
             else:
                 results_text += f"Summary: {source.snippet}\n\n"

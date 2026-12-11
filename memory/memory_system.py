@@ -4,6 +4,7 @@
 提供统一的记忆访问接口，封装底层存储细节。
 """
 
+from harness.debug import recorder as debug
 import json
 from datetime import datetime
 from pathlib import Path
@@ -210,7 +211,7 @@ class MemorySystem:
             key=lambda x: x.updated_at,
             reverse=True,
         )
-        return [c.topic for c in sorted_convs[:limit]]
+        return [c.topic for c in debug.truncate(sorted_convs, 'MemorySystem.get_recent_topics: sorted_convs[:limit]', start=None, stop=limit)]
 
     def get_all_topics(self) -> List[str]:
         """
@@ -261,7 +262,7 @@ class MemorySystem:
         Returns:
             相似的知识条目列表
         """
-        results = self._vector_store.search_knowledge(content[:2000], 5)
+        results = self._vector_store.search_knowledge(debug.truncate(content, 'MemorySystem.find_similar_knowledge: content[:2000]', start=None, stop=2000), 5)
 
         items = []
         for r in results:
@@ -365,12 +366,13 @@ class MemorySystem:
                     sentiment_info += f", intensity: {msg.sentiment_score}"
                 sentiment_info += "]"
             marker = ">>>" if abs(msg_dt - target_dt) == closest_delta else "   "
-            lines.append(f"{marker} [{time_str}] {msg.role}: {msg.content[:max_content_len]}{'...' if max_content_len is not None and len(msg.content) > max_content_len else ''}{sentiment_info}")
+            lines.append(f"{marker} [{time_str}] {msg.role}: {debug.truncate(msg.content, 'MemorySystem._get_temporal_context: msg.content[:max_content_len]', start=None, stop=max_content_len)}{'...' if max_content_len is not None and len(msg.content) > max_content_len else ''}{sentiment_info}")
 
         return "\n".join(lines)
 
     # ==================== 更新接口 ====================
 
+    @debug.record_step('MemoryUpdate')
     def submit_update(self, request: MemoryUpdateRequest) -> MemoryUpdateResult:
         """
         提交记忆更新请求。
@@ -960,6 +962,7 @@ class MemorySystem:
 
     # ==================== 用户事实相关方法 ====================
 
+    @debug.record_step('FactWrite', store='facts')
     def add_facts(self, facts_data: List[Dict[str, Any]], source_topic: str = "") -> int:
         """
         批量添加用户事实。
@@ -1126,7 +1129,7 @@ class MemorySystem:
                 "research_task_id": task_id,
                 "source_url": fact.get("source_url", ""),
                 "source_title": fact.get("source_title", fact.get("title", "")),
-                "summary_preview": fact.get("summary", content[:200]),
+                "summary_preview": fact.get("summary", debug.truncate(content, 'MemorySystem.add_research_knowledge: content[:200]', start=None, stop=200)),
                 "fact_confidence": fact.get("confidence", 0.8),
                 "publish_date": fact.get("publish_date", ""),
                 "access_date": fact.get("access_date", ""),
@@ -1135,7 +1138,7 @@ class MemorySystem:
             # 插入到向量库
             self._vector_store.add_knowledge(
                 doc_id=doc_id,
-                content=content[:2000],  # 限制长度
+                content=debug.truncate(content, 'MemorySystem.add_research_knowledge: content[:2000]', start=None, stop=2000),  # 限制长度
                 metadata={
                     "topic": fact.get("subtopic", topic),
                     "research_topic": topic,

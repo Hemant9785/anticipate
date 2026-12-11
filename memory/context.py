@@ -1,5 +1,6 @@
 """Bound complete memory records using existing embeddings, with no generative calls."""
 import json
+from harness.debug import recorder as debug
 
 
 CONTEXT_CHARS = 12000
@@ -91,12 +92,14 @@ def retrieve_context(memory, query, budget=CONTEXT_CHARS):
         add("temporal", "temporal", time_context)
     # Small stores are complete and require no ranking or embedding requests.
     if _fits(candidates, budget):
+        debug.note("Memory budget decision", {"candidates":len(candidates),"selected":len(candidates),"budget":budget,"path":"complete store; no ranking"})
         return _pack(candidates)
     candidates.sort(key=lambda item: item["id"])
     try:
         order = vector.rank_context(query, [item["content"] for item in candidates])
         candidates = [candidates[index] for index in order]
-    except Exception:
+    except Exception as exc:
+        debug.note("Memory ranking fallback", {"reason":str(exc),"path":"stable identity order"})
         # Stable identity order also works when embeddings are unavailable.
         pass
     selected = []
@@ -107,6 +110,7 @@ def retrieve_context(memory, query, budget=CONTEXT_CHARS):
         if _fits(selected + [item], available):
             selected.append(item)
     result = _pack(selected)
+    debug.note("Memory budget decision", {"candidates":len(candidates),"selected":len(selected),"budget":budget,"omitted":[i["id"] for i in candidates if i not in selected]})
     if budget >= notice_size + 2:
         result.append(notice)
     return result

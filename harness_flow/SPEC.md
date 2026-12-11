@@ -96,6 +96,39 @@ Other supported selectors include JSON `json_path`, string `contains`, assignmen
 
 Node I/O sides contain `explain` and `example`. Store IDs referenced by `reads` and `writes` must exist. Advanced map edges reference existing nodes/stores and map layers.
 
+## Current planner contract
+
+ToolPlanner decides one next app request (`app`, `action`, `request`) or returns `{"done":true}`.
+App descriptions and supported actions come from the registry; the decider receives no tool schemas.
+After each completed request it sees readable done-so-far entries, including bounded result JSON marked
+as untrusted data. The loop allows six decisions. Repeating an executed app/action/request, a decider
+error, rejection, failure, clarification question or unsupported action stops it. Exhausting the six
+rounds records unfinished work for the Assistant.
+
+AppPlanner receives readable sections: Your request, Done so far, Now (app label, action and request),
+Tools you can use (schemas JSON), recent conversation, last reply, memory and current time. Done so far
+includes this request's earlier lookups as well as completed requests. Each request's result JSON is
+capped at 2000 characters with `debug.truncate` and remains untrusted. It emits literal `calls` and an
+optional `question`. For changing requests, a round containing reads runs only those reads and replans
+the change with their results. Each request has at most three rounds and eight executed calls.
+Unsupported actions make no specialist model call.
+
+Both planners receive the last assistant reply from session storage separately, capped at 4000
+characters with `debug.truncate`. Recent history retains the existing six-message window and
+300-character cap per message. Debug handoffs show the request, done-so-far and last-reply inputs
+for each planner invocation.
+
+Scope, registry schemas, returned IDs, injection checks and existing egress/approval checks remain
+before execution, including edited approval arguments. The Assistant receives failure and unfinished
+work rows even if no tool ran, alongside the changes actually made. Observer runs once after the loop
+only when result rows exist; a first-round done decision calls no tools and skips Observer.
+
+Gate prefixes dated memory items and each fact with the saved time in the phone timezone, using
+updated_at, created_at or a saved metadata timestamp. Undated text has no invented date. The profile
+and LIVE_SOURCE_NOTE retain their existing behavior; a staleness reminder follows memory content.
+TopicMonitor sees the default General topic as None yet, while follow-ups about the last answer stay
+on the current topic.
+
 ## Current capability suggestion contract
 
 Audit against current source and `harness/suggest/REDESIGN.md`; code is authoritative where details differ.
