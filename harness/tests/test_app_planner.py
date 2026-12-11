@@ -87,7 +87,7 @@ def test_note_then_calendar_receives_results_and_creates_each_event(tmp_path,mon
     full=isolated_debug_recorder.full(result["debug_run_id"])
     names={row["id"]:row["name"] for row in full["steps"]}
     edges={(names.get(h["source"]),names.get(h["target"]),h["field"]) for h in full["handoffs"]}
-    assert {("Gate","ToolPlanner","reason"),("MemoryRetrieval","ToolPlanner","output"),
+    assert {("Gate","ToolPlanner","reason"),("Gate","ToolPlanner","memory_content"),
             ("ToolPlanner","AppPlanner","request"),("Executor","AppPlanner","output"),
             ("AppPlanner","ActionGate","call")} <= edges
     assert any(h["status"]=="verified" and names.get(h["source"])=="Executor"
@@ -204,10 +204,10 @@ def test_new_registry_app_appears_without_prompt_edits(monkeypatch):
     monkeypatch.setitem(APPS,"archive",{"key":"archive","label":"Archive","description":"Holds archived files; searches stored files."})
     monkeypatch.setitem(REGISTRY,"archive_find",{**REGISTRY["notes_get"],"name":"archive_find","app":"archive"})
     model=Model([request("archive")],[plan(call("archive_find"))])
-    assert ToolPlanner(model).run("Search the archive",[],phone_clock.iso(),history="The second collection")["next"]
+    assert ToolPlanner(model).run("Search the archive","The second collection",phone_clock.iso())["next"]
     chooser=json.loads(model.messages[-1][-1]["content"])
     assert next(app for app in chooser["apps"] if app["key"]=="archive")["actions"]==["read"]
-    assert "archive_find" not in json.dumps(chooser) and chooser["recent_conversation"]=="The second collection"
+    assert "archive_find" not in json.dumps(chooser) and chooser["memory"]=="The second collection"
     assert AppPlanner(model).run("Search",[],phone_clock.iso(),request("archive"),[])["calls"]
     assert set(app_tools(request("archive")))=={"archive_find"}
     assert [tool["name"] for tool in model.app_inputs[0]["tools"]]==["archive_find"]
@@ -245,8 +245,8 @@ def test_recent_session_followup_is_available_to_both_planners(tmp_path,monkeypa
         db.execute("INSERT INTO sessions VALUES (?,?)",("followup",json.dumps(prior)))
     asyncio.run(pipe.run("Save the second one",session_id="followup"))
     chooser=next(json.loads(m[-1]["content"]) for m in model.messages if "Decide the single next step" in m[0]["content"])
-    assert "First title or Second title" in chooser["recent_conversation"]
-    assert "First title or Second title" in model.app_inputs[0]["recent_conversation"]
+    assert "First title or Second title" in chooser["memory"]
+    assert "First title or Second title" in model.app_inputs[0]["memory"]
 
 
 def test_model_step_ids_cannot_collide_and_templates_are_not_executed(tmp_path,monkeypatch):
@@ -333,8 +333,8 @@ def test_last_full_reply_reaches_both_planners_and_the_saved_note(tmp_path,monke
     answer='Research details:\nQuoted "detail".\n'+"x"*length
     expected=answer[:4000]
     def save(data):
-        assert data["last_assistant_reply"]==expected
-        assert len(data["recent_conversation"])<len(expected)
+        # Memory carries only a shortened exchange; the full reply is the content to save.
+        assert data["last_assistant_reply"]==expected and answer not in data["memory"]
         return plan(call("notes_create",title="Research",body=data["last_assistant_reply"]))
     pipe,model,store=pipeline(tmp_path,monkeypatch,[request("notes","create","Save the previous reply")],[save])
     with store._conn() as db:
@@ -347,6 +347,8 @@ def test_last_full_reply_reaches_both_planners_and_the_saved_note(tmp_path,monke
     full=isolated_debug_recorder.full(result["debug_run_id"])
     names={row["id"]:row["name"] for row in full["steps"]}
     for target in ("ToolPlanner","AppPlanner"):
+        assert any(h["status"]=="verified" and h["field"]=="memory_content"
+                   and names.get(h["target"])==target for h in full["handoffs"])
         assert any(h["status"]=="verified" and h["field"]=="last_assistant_reply"
                    and names.get(h["target"])==target for h in full["handoffs"])
         assert any(h["status"]=="verified" and names.get(h["source"])=="Done so far"

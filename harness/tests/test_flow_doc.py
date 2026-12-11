@@ -102,9 +102,9 @@ def test_flow_documents_result_driven_decisions_and_planner_context(documents):
     assert edges["appplanner--planner"]["to"]=="planner"
     assert edges["planner--assistant-empty"]["to"]=="assistant"
     assert "no result rows" in nodes["observer"]["details"]
-    assert {"last_assistant_reply","done_so_far"} <= {
+    assert {"memory","done_so_far"} <= {
         var["name"] for var in nodes["planner"]["prompts"][1]["variables"]}
-    assert {"last_reply","done_so_far"} <= {
+    assert {"memories","done_so_far"} <= {
         var["name"] for var in nodes["appplanner"]["prompts"][1]["variables"]}
     story=next(story for story in scenarios["scenarios"] if story["id"]=="egress")
     decisions=[step["io"] for step in story["steps"] if step["io"]["node"]=="planner"]

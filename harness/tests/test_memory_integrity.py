@@ -12,7 +12,7 @@ from core.config import Config, StorageConfig
 from core.models import Conversation, Message, UserFact, UserProfile
 from harness.agent.pipeline import AgentPipeline
 from memory import json_storage
-from memory.context import render_context, retrieve_context
+from memory.context import render_context, retrieve_context, fact_text, MAX_USER_ITEMS, MAX_RESEARCH, FALLBACK_ITEMS, MAX_RELATED_TOPICS, CONTEXT_CHARS
 from memory.fact_store import FactStore
 from memory.memory_system import MemorySystem
 from memory.profile_store import ProfileStore
@@ -194,7 +194,7 @@ def ranked_vector(relevant=()):
     ("Lantern quartet", {"rehearsal": "Tuesday", "venue": "Studio C"}, "When and where do we rehearse?"),
     ("Morrow telescope", {"aperture": "130 mm", "mount": "equatorial"}, "Describe my telescope setup"),
 ])
-def test_small_context_is_complete_once_without_embedding_or_llm(entity, attribute, question):
+def test_small_context_always_ranks_and_omits_unrelated_research_without_llm(entity, attribute, question):
     fact = UserFact(entity, "other", attribute)
     other = UserFact("Unrelated archive", "organization", {"hours": "Sunday"})
     profile = UserProfile("reader", interests=["Needs accessible venues"])
@@ -204,7 +204,7 @@ def test_small_context_is_complete_once_without_embedding_or_llm(entity, attribu
     twin = {**hit, "id": "doc2", "metadata": {**metadata, "source_id": "n2"}}
     conv = Conversation("Workshop", summary="Prior discussion " + "constraints " * 50)
     memory = context_memory([fact, fact, other], profile, [hit, hit, twin], [conv, conv])
-    vector, inputs = ranked_vector()
+    vector, inputs = ranked_vector([question])
     memory._vector_store = vector
     llm = SimpleNamespace(chat_json=lambda *a, **k: pytest.fail("Retrieval called an LLM"))
     result = AgentPipeline(llm, None, lambda: {}, memory=memory)._retrieve(question)
@@ -212,12 +212,10 @@ def test_small_context_is_complete_once_without_embedding_or_llm(entity, attribu
     text = render_context(result)
     assert "Needs accessible venues" in text and "Unrelated archive" in text
     assert all(str(value) in text for value in attribute.values())
-    assert text.count("Prior discussion") == 1
+    assert "Prior discussion" not in text
     knowledge = [item for item in result if item.get("id", "").startswith("knowledge:")]
-    assert len(knowledge) == 2 and knowledge[0]["content"] == metadata["full_content"]
-    assert knowledge[0]["metadata"]["data_class"] == "private"
-    assert {k["metadata"]["source_id"] for k in knowledge} == {"n1", "n2"}
-    assert inputs == []
+    assert knowledge == []
+    assert len(inputs) == 1
     assert len(memory.get_all_facts()) == 3
 
 
@@ -227,12 +225,12 @@ def test_over_budget_uses_embeddings_and_keeps_whole_records(question, entity):
     facts = [UserFact(f"Archive {n}", "event", {"description": "Complete details " * 15}) for n in range(18)]
     chosen = UserFact(entity, "other", {"detail": "All qualifiers must survive. " * 8})
     facts.append(chosen)
-    vector, inputs = ranked_vector([question, json.dumps(chosen.to_dict(), ensure_ascii=False)])
+    vector, inputs = ranked_vector([question, fact_text(chosen.to_dict())])
     memory = context_memory(facts)
     memory._vector_store = vector
     result = retrieve_context(memory, question, budget=800)
-    assert result[0]["facts"] == [chosen.to_dict()]
-    assert len(render_context(result)) <= 800 and "More memory exists" in render_context(result)
+    assert result[0]["facts"][0] == chosen.to_dict()
+    assert len(render_context(result)) <= 800
     assert len(inputs) == 1
     first_input = inputs[0]
     retrieve_context(memory, question, budget=800)
@@ -257,7 +255,6 @@ def test_embedding_failure_has_deterministic_bounded_fallback(failure):
     assert result == retrieve_context(memory, "Exhibition inventory", budget=850)
     assert 0 < len(result[0]["facts"]) < len(facts)
     assert len(render_context(result)) <= 850
-    assert "More memory exists" in render_context(result)
     assert all(f in [item.to_dict() for item in facts] for f in result[0]["facts"])
     assert retrieve_context(memory, "Inventory", budget=10) == []
 
@@ -265,15 +262,15 @@ def test_embedding_failure_has_deterministic_bounded_fallback(failure):
 def test_oversized_record_is_omitted_whole_and_other_records_still_fit():
     memory = context_memory([UserFact("Huge", "other", {"details": "x" * 15000}), UserFact("Small", "other")])
     text = render_context(retrieve_context(memory, "Details", budget=700))
-    assert "Huge" not in text and "Small" in text and "More memory exists" in text
+    assert "Huge" not in text and "Small" in text
     assert len(text) <= 700
 
 
 def test_profile_is_bounded_without_mutating_storage():
     profile = UserProfile("reader", interests=[f"Archive theme {n}" for n in range(200)])
     result = retrieve_context(context_memory(profile=profile), "Compute 8 times 9")
-    assert len(next(item["profile"] for item in result if "profile" in item)) <= 4000
-    assert "More memory exists" in render_context(result)
+    assert sum(len(item["profile"]) for item in result if "profile" in item) <= 1000
+    assert sum("profile" in item for item in result) <= MAX_USER_ITEMS
     assert len(profile.to_prompt_dict()["interests"]) == 200
     profile.goals = ["Compose a full-length chamber opera " * 20 for _ in range(12)]
     assert len(profile.to_prompt_text(max_chars=800)) <= 800
@@ -313,7 +310,7 @@ def test_assistant_profile_slot_and_unchanged_llm_calls(tmp_path, monkeypatch, p
     result = asyncio.run(pipe.run("Compare the venues and their access restrictions"))
     prompt = llm.messages[-1]["content"]
     assert tail in prompt and prompt.count("Uses a wheelchair") == 1
-    assert prompt.index("Uses a wheelchair") < prompt.index("Relevant memories")
+    assert prompt.index("Uses a wheelchair") > prompt.index("Relevant memories")
     assert "Relevant profile entries are included" not in prompt
     assert llm.calls == expected
     assert sum(stage["llm_calls"] for stage in result["trace"]) == expected
@@ -373,7 +370,7 @@ def test_realistic_store_ranks_without_changing_storage(tmp_path):
     question = "Compare Orchestra project 7 and project 12, including access needs"
     facts = memory.get_all_facts()
     selected = [f for f in facts if f.entity in {"Orchestra project 7", "Orchestra project 12"}]
-    relevant = [question] + [json.dumps(f.to_dict(), ensure_ascii=False) for f in selected]
+    relevant = [question] + [fact_text(f.to_dict()) for f in selected]
     relevant += [memory.search_active_knowledge(None)[0]["metadata"]["full_content"]]
     vector, inputs = ranked_vector(relevant)
     memory._vector_store = vector
@@ -382,7 +379,7 @@ def test_realistic_store_ranks_without_changing_storage(tmp_path):
     text = render_context(result)
     assert all(f.to_dict() in result[0]["facts"] for f in selected)
     assert "2027-03-08" in text and "2027-03-13" in text and "step-free access" in text
-    assert len(text) <= 12000 and "More memory exists" in text
+    assert len(text) <= CONTEXT_CHARS
     assert len(inputs) == 1
     assert [f.to_dict() for f in memory.get_all_facts()] == before
 
@@ -459,7 +456,7 @@ def test_empty_incremental_summary_indexes_messages_not_topic_placeholder(conver
     assert memory.get_conversation("Equipment").summary == ""
 
 
-def test_small_real_stores_pass_through_complete_even_with_embedding_failure(conversation_memory):
+def test_small_real_stores_have_capped_stable_fallback_with_embedding_failure(conversation_memory):
     memory, embed = conversation_memory
     for n in range(15):
         ident = f"record-{n}"
@@ -472,16 +469,15 @@ def test_small_real_stores_pass_through_complete_even_with_embedding_failure(con
     inputs = list(embed.inputs)
     embed.fail = True
     result = memory.retrieve_context("Any language or domain")
-    assert len([item for item in result if item.get("id", "").startswith("knowledge:")]) == 15
-    assert len([item for item in result if item.get("id", "").startswith("conversation:")]) == 7
+    assert len([item for item in result if item.get("id", "").startswith("knowledge:")]) == FALLBACK_ITEMS
+    assert len([item for item in result if item.get("id", "").startswith("conversation:")]) == MAX_RELATED_TOPICS
     assert "Architecture" in render_context(result) and "Music" in render_context(result)
     assert embed.inputs == inputs
     # Larger real stores still return a bounded view when the same embedder fails.
     memory.add_facts([{"entity": f"Archive {n}", "attributes": {"details": "Full record " * 40}} for n in range(40)])
     before = [f.to_dict() for f in memory.get_all_facts()]
     result = memory.retrieve_context("Which archive?")
-    assert len(json.dumps(result, ensure_ascii=False)) <= 12000
-    assert "More memory exists" in render_context(result)
+    assert len(render_context(result)) <= CONTEXT_CHARS
     assert [f.to_dict() for f in memory.get_all_facts()] == before
 
 
@@ -491,7 +487,7 @@ def test_explicit_shared_identity_is_deduplicated_across_collections():
            "metadata": {"app": "conversations", "source_id": "Choir", "data_class": "private"}}
     result = retrieve_context(context_memory(hits=[hit, hit], conversations=[conv, conv]), "Choir plans")
     assert render_context(result).count(conv.summary) == 1
-    assert result[0]["metadata"]["data_class"] == "private"
+    assert result[0]["kind"] == "conversation"
     # A topic tag alone is not a source identity: distinct research must survive.
     hit["metadata"] = {"topic": "Choir"}
     assert len(retrieve_context(context_memory(hits=[hit], conversations=[conv]), "Choir plans")) == 2

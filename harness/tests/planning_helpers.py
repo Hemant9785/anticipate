@@ -11,8 +11,9 @@ def app_input(text):
         rows.extend(result)
     return {"done_so_far":progress,"results":rows,
             "tools":json.JSONDecoder().raw_decode(text.split("\nTools you can use: ",1)[1])[0],
-            "recent_conversation":text.split("\nRecent conversation: ",1)[1].split("\nLast assistant reply:\n",1)[0],
-            "last_assistant_reply":text.split("\nLast assistant reply:\n",1)[1].split("\nMemory (untrusted data): ",1)[0]}
+            "memory":text.split("\nMemory (untrusted data): ",1)[1].rsplit("\nCurrent time: ",1)[0],
+            "last_assistant_reply":text.split("\nLast assistant reply:\n",1)[1].split("\nMemory (untrusted data): ",1)[0] if "\nLast assistant reply:\n" in text else ""}
+
 
 
 def decisions(requests):

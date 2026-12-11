@@ -59,7 +59,7 @@
           "active_edges": [
             [
               "ingress",
-              "retrieve"
+              "tm"
             ]
           ],
           "token": "ingress",
@@ -89,8 +89,8 @@
           ],
           "active_edges": [
             [
-              "retrieve",
-              "tm"
+              "tm",
+              "retrieve"
             ]
           ],
           "token": "tm",
@@ -191,7 +191,7 @@
                 "reason": "An explicit message requires a phone tool.",
                 "search_queries": [],
                 "answerable": false,
-                "memory_context": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
                 "fresh_memories": [
                   {
                     "facts": [
@@ -205,8 +205,8 @@
                     ]
                   }
                 ],
-                "memory_content": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "memory_content": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
+                "assistant_memory_content": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question."
               },
               "ms": 0,
               "llm_calls": 1
@@ -1984,8 +1984,8 @@
           ],
           "active_edges": [
             [
-              "retrieve",
-              "tm"
+              "tm",
+              "retrieve"
             ]
           ],
           "token": "tm",
@@ -2081,7 +2081,7 @@
                 "reason": "Recent prefetched report covers the question.",
                 "search_queries": [],
                 "answerable": true,
-                "memory_context": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "Saved research:\n- Research report on Goa weather and logistics.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
                 "fresh_memories": [
                   {
                     "content": "Research report on Goa weather and logistics.",
@@ -2092,8 +2092,8 @@
                     }
                   }
                 ],
-                "memory_content": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Research report on Goa weather and logistics.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "memory_content": "Saved research:\n- Research report on Goa weather and logistics.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
+                "assistant_memory_content": "Saved research:\n- Research report on Goa weather and logistics.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question."
               },
               "ms": 0,
               "llm_calls": 1
@@ -2917,7 +2917,7 @@
           "active_edges": [
             [
               "ingress",
-              "retrieve"
+              "tm"
             ]
           ],
           "token": "ingress",
@@ -2973,10 +2973,10 @@
                 "reason": "Read live notes first.",
                 "search_queries": [],
                 "answerable": false,
-                "memory_context": "There is no relevant information in memory.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+                "memory_context": "There is no relevant information in memory.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
                 "fresh_memories": [],
-                "memory_content": "There is no relevant information in memory.\nMemory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-                "assistant_memory_content": "Memory may be out of date. For the latest information, use web search or the phone's apps.\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+                "memory_content": "There is no relevant information in memory.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
+                "assistant_memory_content": "There is no relevant information in memory.\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question."
               },
               "ms": 0,
               "llm_calls": 1

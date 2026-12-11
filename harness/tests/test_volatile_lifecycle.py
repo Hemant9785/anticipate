@@ -280,7 +280,7 @@ class MutationLLM(LLM):
             return {"facts": [{"text": "Fresh state observed during this turn", "tier": "volatile",
                                "source_step": r["step"]}
                               for r in results if self.observe and r.get("ok")]}
-        if "Current topic:" in prompt:
+        if "You are a topic monitoring assistant." in prompt:
             return {"is_same_topic": True, "new_topic": "General"}
         return {"memory_sufficient": False, "profile_updates": {}, "extracted_facts": []}
 

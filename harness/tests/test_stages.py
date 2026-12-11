@@ -74,7 +74,7 @@ def test_gate_instantiates_original_planning_agent_with_prompt_and_maps_fake_ver
     assert Gate(no).run("What is on my calendar?",memory,now)["answerable"] is False
 
 
-def test_memory_saved_time_prefixes_each_fact_and_leaves_profile_unchanged(monkeypatch):
+def test_memory_saved_time_prefixes_plain_facts_and_shared_profile(monkeypatch):
     monkeypatch.setattr(phone_clock,"now",lambda:datetime.fromisoformat("2026-12-10T12:00:00+05:30"))
     class LLM:
         def chat_json(self,messages,**kwargs):
@@ -89,17 +89,17 @@ def test_memory_saved_time_prefixes_each_fact_and_leaves_profile_unchanged(monke
     result=Gate(llm).run("What is known?",memories,phone_clock.iso())
     prefix="As of 9 December 2026, 10:26:04 am: "
     assert prefix+"Saved knowledge" in llm.prompt
-    assert prefix+'{"entity": "Fact one"' in llm.prompt
-    assert 'As of 9 December 2026, 10:26:04 pm: {"entity": "Fact two"' in llm.prompt
+    assert prefix+"Fact one" in llm.prompt
+    assert "As of 9 December 2026, 10:26:04 pm: Fact two" in llm.prompt
     assert prefix+"Metadata date" in llm.prompt
     assert result["memory_content"].count("As of ")==5
-    assert result["assistant_memory_content"].count("As of ")==4
+    assert result["assistant_memory_content"].count("As of ")==5
     assert "As of 1 December 2026, 10:00:00 am: Likes clear answers" in result["memory_content"]
     for key in ("memory_content","assistant_memory_content"):
-        assert "Memory may be out of date. For the latest information, use web search or the phone's apps." in result[key]
+        assert "Memory may be out of date; use web search or the phone's apps for current information." in result[key]
         assert result[key].endswith(Gate.LIVE_SOURCE_NOTE)
     assert "Likes clear answers" in result["memory_content"]
-    assert "Likes clear answers" not in result["assistant_memory_content"]
+    assert result["memory_content"] == result["assistant_memory_content"]
 
 
 @pytest.mark.parametrize("item",[{"content":"Undated information"},
