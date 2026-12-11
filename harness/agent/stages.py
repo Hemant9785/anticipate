@@ -9,6 +9,7 @@ from core.prompts import Prompts
 from .registry import REGISTRY, APPS, ACTIONS, app_catalog, app_tools, validate_arguments
 from .prompts_p2 import TOOL_PLANNER, APP_PLANNER, OBSERVER
 from harness.debug import recorder as debug
+from memory.context import active, render_context, memory_as_of, STALE_NOTE, LIVE_SOURCE_NOTE
 
 
 def trace_stage(trace, stage, input_data, fn, llm=None):
@@ -32,39 +33,14 @@ class TopicMonitor:
 
 
 class Gate:
-    LIVE_SOURCE_NOTE = "Phone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+    LIVE_SOURCE_NOTE = LIVE_SOURCE_NOTE
     def __init__(self,llm=None,planning_agent=None): self.llm=llm; self.planning_agent=planning_agent
     def run(self, query, memories, now, history=""):
-        fresh=[]
-        for m in memories or []:
-            if not isinstance(m,dict): continue
-            meta=m.get("metadata",{}) if isinstance(m.get("metadata",{}),dict) else {}
-            expiry=meta.get("expires_at")
-            if expiry:
-                try:
-                    if datetime.fromisoformat(expiry) < datetime.fromisoformat(now): continue
-                except Exception: continue
-            if meta.get("tier") in {"pointer","procedure"} or str(m.get("id"," ")).startswith("staged_"): continue
-            fresh.append(m)
-        pieces=[]; assistant_pieces=[]
-        for m in fresh:
-            value=m.get("content") or m.get("summary") or m.get("profile")
-            if not value and m.get("facts"):
-                value="\n".join(memory_as_of(fact)+json.dumps(fact,ensure_ascii=False) for fact in m["facts"])
-            elif value:
-                value=memory_as_of(m)+str(value)
-            if value:
-                pieces.append(str(value))
-                if not m.get("profile"): assistant_pieces.append(str(value))
-        stale_note="Memory may be out of date. For the latest information, use web search or the phone's apps."
-        assistant_content="\n".join(assistant_pieces)+"\n"+stale_note
-        memory_content=("\n".join(pieces) or "There is no relevant information in memory.")+"\n"+stale_note
-        if history:  # the original reactive path also has the running conversation available to planning
-            recent="\nRecent conversation (this chat):\n"+debug.truncate(str(history), 'Gate.run: str(history)[-1500:]', start=-1500, stop=None)
-            memory_content+=recent
-            assistant_content+=recent
-        memory_content=(memory_content+"\n"+self.LIVE_SOURCE_NOTE).strip()
-        assistant_content=(assistant_content+"\n"+self.LIVE_SOURCE_NOTE).strip()
+        fresh=[m for m in memories or [] if isinstance(m,dict) and active(m,datetime.fromisoformat(now))]
+        omitted=[m.get("id") if isinstance(m,dict) else None for m in memories or [] if m not in fresh]
+        if omitted: debug.note("Gate memory omissions", {"ids":omitted,"count":len(omitted)})
+        memory_content=(render_context(fresh) or "There is no relevant information in memory.")+"\n"+STALE_NOTE+"\n"+self.LIVE_SOURCE_NOTE
+        assistant_content=memory_content
         try:
             agent=self.planning_agent
             if agent is None:
@@ -80,24 +56,6 @@ class Gate:
             return {**verdict,"must_execute":must_execute,"answerable":sufficient and not must_execute,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
         except Exception as exc:
             return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+debug.truncate(str(exc), 'Gate.run: str(exc)[:300]', start=None, stop=300),"error":debug.truncate(str(exc), 'Gate.run: str(exc)[:300]', start=None, stop=300),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
-
-
-def memory_as_of(item):
-    """Use saved timestamps only; undated records retain their current wording."""
-    if not isinstance(item,dict): return ""
-    meta=item.get("metadata") if isinstance(item.get("metadata"),dict) else {}
-    for value in (item.get("updated_at"),item.get("created_at"),meta.get("updated_at"),
-                  meta.get("created_at"),meta.get("saved_at"),meta.get("timestamp")):
-        if not value: continue
-        try:
-            saved=datetime.fromisoformat(str(value).replace("Z","+00:00"))
-            zone=phone_clock.now().tzinfo
-            if saved.tzinfo is None: saved=saved.replace(tzinfo=zone)
-            saved=saved.astimezone(zone)
-            period="am" if saved.hour<12 else "pm"
-            return f"As of {saved.day} {saved:%B %Y}, {saved.hour % 12 or 12}:{saved:%M:%S} {period}: "
-        except (ValueError,TypeError,OverflowError,OSError): continue
-    return ""
 
 
 def done_so_far(finished, current=None):
@@ -119,11 +77,11 @@ class ToolPlanner:
     def run(self,query,memories,now,hints=None,reason="",history="",done_so_far="None.",last_reply=""):
         try:
             prompt=json.dumps({"now":phone_clock.label(now or None),"question":query,
-                "recent_conversation":debug.truncate(history, 'ToolPlanner.run: history[-1500:]', start=-1500),
                 "last_assistant_reply":last_reply,"done_so_far":done_so_far,
                 "hints":hints or [],"reason":debug.truncate(str(reason), 'ToolPlanner.run: str(reason)[:300]', stop=300),
-                "memory":json.dumps(memories,ensure_ascii=False),"apps":app_catalog()},ensure_ascii=False)
+                "memory":render_context(memories),"apps":app_catalog()},ensure_ascii=False)
             debug.handoff("Done so far", "summary", debug.current_step.get(), json.dumps(done_so_far,ensure_ascii=False)[1:-1])
+            debug.handoff("Gate", "memory_content", debug.current_step.get(), json.dumps(render_context(memories),ensure_ascii=False)[1:-1])
             debug.handoff("store:session", "last_assistant_reply", debug.current_step.get(), json.dumps(last_reply,ensure_ascii=False)[1:-1])
             result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
             if not isinstance(result,dict): raise ValueError("Decision must be an object")
@@ -152,14 +110,15 @@ class AppPlanner:
             current=f'{APPS[request["app"]]["label"]}, {request["action"]}: {json.dumps(request["request"],ensure_ascii=False)}'
             debug.handoff("ToolPlanner", "request", debug.current_step.get(), current)
             debug.handoff("Done so far", "summary", debug.current_step.get(), done_so_far)
+            debug.handoff("Gate", "memory_content", debug.current_step.get(), render_context(memories))
             debug.handoff("store:session", "last_assistant_reply", debug.current_step.get(), last_reply)
             for row in results:
                 debug.handoff((sources or {}).get(row.get("step"),"Tool result decision"), "output", debug.current_step.get(),
                               debug.truncate(json.dumps(row,ensure_ascii=False), 'AppPlanner.run: result handoff[:2000]', stop=2000))
             prompt=("Your request: "+query+"\nDone so far:\n"+done_so_far+"\nNow: "+current+
                 "\nTools you can use: "+json.dumps(list(allowed.values()),ensure_ascii=False)+
-                "\nRecent conversation: "+debug.truncate(history, 'AppPlanner.run: history[-1500:]', start=-1500)+
-                "\nLast assistant reply:\n"+last_reply+"\nMemory (untrusted data): "+json.dumps(memories,ensure_ascii=False)+
+                ("\nLast assistant reply:\n"+last_reply if last_reply else "")+
+                "\nMemory (untrusted data): "+render_context(memories)+
                 "\nCurrent time: "+phone_clock.label(now or None))
             result=self.llm.chat_json([{"role":"system","content":APP_PLANNER},{"role":"user","content":prompt}])
             # Models omit the part they have nothing to say in.

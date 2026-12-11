@@ -226,13 +226,13 @@
       "id": "retrieve",
       "label": "Retrieve context",
       "lane": "memory",
-      "order": 0,
+      "order": 1.5,
       "flows": [
         "chat",
         "memory"
       ],
-      "summary": "Selects complete relevant memories once per identity.",
-      "details": "The shared memory facade deduplicates complete facts, profile entries, active knowledge, conversations and preferences. Small stores pass through without ranking. Over budget, the existing embedding function ranks candidates; failure uses stable identity order. Whole records fit a 12000-character context budget and a 4000-character profile budget. Omitted records produce a notice. The Assistant receives the profile separately, once.",
+      "summary": "Selects compact context after TopicMonitor chooses the current topic.",
+      "details": "Always ranks saved research and other topic summaries with existing embeddings, including small stores. Includes the current topic summary and its own last exchange; a same topic with no saved turns uses the latest chat exchange; after a switch, the previous topic's exchange is left out. Related topics are summary-only and capped at two. Facts and profile entries share one deduplicated About the user section. Research is capped at three and embedding near-duplicates collapse. Named caps live in memory/context.py; omissions are debug notes, not prompt text. Embedding failure uses stable identity order and small caps.",
       "origin": "adapted",
       "uses_llm": false,
       "llm_calls": "0",
@@ -247,9 +247,9 @@
             "func": "retrieve_context",
             "lines": "auto"
           },
-          "explains": "Deduplicates facts by normalized entity, knowledge by document id, conversations by topic and profile entries by field and normalized value. Retains full selected records and source metadata.",
+          "explains": "Retains selected fact and knowledge metadata for existing pipeline consumers, but renders plain text for every chat stage. Canonical conversations supply summaries and the current topic exchange; derived vector documents never supply older verbatim turns.",
           "limits": [
-            "Semantic overlap without shared identity is not guessed by code."
+            "Embedding similarity and text deduplication are heuristics, not guarantees of semantic equivalence."
           ]
         },
         {
@@ -266,42 +266,16 @@
           ]
         },
         {
-          "title": "Embedding ranking and hard context budget",
+          "title": "Always rank and cap compact context",
           "kind": "heuristic",
           "ref": {
             "file": "memory/context.py",
             "func": "retrieve_context",
             "lines": "auto"
           },
-          "explains": "Only over-budget stores use existing embeddings. Complete records fit the context and profile caps; omitted records produce a notice. Embedding errors use deterministic identity order.",
+          "explains": "Ranks every store, filters unrelated research/topics by cosine score, and compares cached research vectors for near-duplicates. Uses the named context, user-item, profile, research and topic caps. Records omitted IDs/topics/counts with debug.note. Embedding errors use stable identity order and small caps.",
           "limits": [
-            "Whole records larger than the budget are omitted. Embedding ranking cannot guarantee every dependency is included."
-          ]
-        },
-        {
-          "title": "Timestamp-window lookup",
-          "kind": "heuristic",
-          "ref": {
-            "file": "memory/memory_system.py",
-            "func": "MemorySystem.temporal_context_for_query",
-            "lines": "auto"
-          },
-          "explains": "Retains the existing timestamp pattern and temporal-window lookup.",
-          "limits": [
-            "The existing timestamp patterns are English and inspect saved messages."
-          ]
-        },
-        {
-          "title": "Temporal windows and text caps",
-          "kind": "heuristic",
-          "ref": {
-            "file": "memory/memory_system.py",
-            "func": "MemorySystem._get_temporal_context",
-            "lines": "auto"
-          },
-          "explains": "Uses plus/minus ten minutes, or two for sentiment, and marks the closest message. Context retrieval requests whole window records, which share the context budget.",
-          "limits": [
-            "Only persisted topic messages are inspected."
+            "The current user message in the last exchange stays verbatim and can exceed the context cap. Oversized optional records are omitted whole."
           ]
         },
         {
@@ -502,7 +476,7 @@
         "memory"
       ],
       "summary": "Asks the original PlanningAgent if memory can answer.",
-      "details": "The existing planning call distinguishes memory sufficiency from required execution. Only memory_sufficient=true and must_execute=false bypass tools; missing or malformed execution intent proceeds to ToolPlanner.",
+      "details": "The existing planning call distinguishes memory sufficiency from required execution. Only memory_sufficient=true and must_execute=false bypass tools; missing or malformed execution intent proceeds to ToolPlanner. Renders selected memory once with one-line stale-memory and live-app notes; Gate, Assistant and both planners share that text.",
       "origin": "adapted",
       "uses_llm": true,
       "llm_calls": "1 chat_json; up to 2 requests after repair",
@@ -535,7 +509,7 @@
             },
             {
               "name": "memory_content",
-              "from": "fresh memory with saved As of timestamps per item/fact, undated items as current text, profile in its existing slots, staleness note, history tail 1500 and LIVE_SOURCE_NOTE"
+              "from": "Compact current topic summary and last exchange, up to two relevant topic summaries, plain deduplicated facts/profile and ranked dated research, plus one-line stale/live-source notes; no extra history tail"
             }
           ],
           "note": ""
@@ -546,9 +520,8 @@
           "title": "LIVE_SOURCE_NOTE",
           "kind": "constant",
           "ref": {
-            "file": "harness/agent/stages.py",
+            "file": "memory/context.py",
             "name": "LIVE_SOURCE_NOTE",
-            "class": "Gate",
             "as": "string"
           },
           "explains": "Steers the LLM toward live phone tools and existing recent prefetched reports.",
@@ -557,41 +530,41 @@
           ]
         },
         {
-          "title": "Gate freshness, history and verdict",
+          "title": "Gate freshness and verdict",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/stages.py",
             "func": "Gate.run",
             "lines": "auto"
           },
-          "explains": "Drops expired/malformed entries, pointer/procedure tiers and staged IDs; uses history tail 1500. Memory sufficiency and execution intent are separate strict boolean checks.",
+          "explains": "Drops expired/malformed entries and staged/pointer/procedure items, then renders compact selected memory once. Memory sufficiency and execution intent remain separate strict boolean checks.",
           "limits": [
             "The model can still misjudge intent or sufficiency. No extra model call is added."
           ]
         },
         {
-          "title": "Session history last-six window",
+          "title": "One topic exchange after topic selection",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/pipeline.py",
             "func": "AgentPipeline.run",
             "lines": "auto"
           },
-          "explains": "Appends the last six session messages, each capped at 300 characters, to current-topic history.",
+          "explains": "TopicMonitor retains its history input. After its decision, retrieval uses the chosen topic summary and last exchange. New topics without messages use only the latest session exchange, with current messages as an unavailable-session fallback. No history tail is appended to Gate or either planner.",
           "limits": [
-            "Older session text is omitted, but original summaries can retain it."
+            "The assistant reply is shortened at a sentence boundary when available; older turns are represented by summaries."
           ]
         },
         {
           "title": "Saved memory dates",
           "kind": "heuristic",
           "ref": {
-            "file": "harness/agent/stages.py",
+            "file": "memory/context.py",
             "func": "memory_as_of"
           },
           "explains": "Uses updated_at, else created_at, else saved metadata timestamps. Converts to phone timezone and renders day month year with 12-hour time, seconds and am/pm. Each fact is prefixed; undated records receive no invented date.",
           "limits": [
-            "Profile stays in its separate Assistant slot and is not duplicated in Assistant memory; undated records have no invented date."
+            "Facts/profile appear once in the shared About the user section; undated records have no invented date."
           ]
         }
       ],
@@ -628,7 +601,7 @@
             ],
             "now": "2026-12-09T12:00:00+05:30"
           },
-          "explain": "Offline example from rohan."
+          "explain": "Selected structured records are rendered once; metadata remains available to existing consumers."
         },
         "output": {
           "example": {
@@ -637,7 +610,7 @@
             "reason": "An explicit message requires a phone tool.",
             "search_queries": [],
             "answerable": false,
-            "memory_context": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
+            "memory_context": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
             "fresh_memories": [
               {
                 "facts": [
@@ -651,8 +624,8 @@
                 ]
               }
             ],
-            "memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed.",
-            "assistant_memory_content": "[{\"entity\": \"Goa trip\", \"entity_type\": \"event\", \"attributes\": {\"date\": \"2026-12-20\"}}]\nPhone apps (calendar, messages, notes, alarms, reminders) are live sources whose current contents are not stored in memory. Web information is only in memory as recent prefetched research reports; if such a report above covers the question, memory is sufficient and no new search is needed."
+            "memory_content": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question.",
+            "assistant_memory_content": "About the user:\n- Goa trip: date 2026-12-20\nMemory may be out of date; use web search or the phone's apps for current information.\nPhone apps are live sources; use saved research when it already covers the question."
           },
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
         }
@@ -668,7 +641,7 @@
         "tools"
       ],
       "summary": "Decides one next app request after seeing finished results.",
-      "details": "Receives time, user message, recent conversation, the last full reply capped at 4000 characters, Gate hints/reason, memory, app capabilities and readable done-so-far. Returns one next request or done. At most six decisions; repetition, failures, questions, rejection and unsupported actions stop the loop. Remaining work is reported to Assistant.",
+      "details": "Receives time, user message, Gate hints/reason, shared compact memory, app capabilities and readable done-so-far. Returns one next request or done. At most six decisions; repetition, failures, questions, rejection and unsupported actions stop the loop. Remaining work is reported to Assistant.",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json per decision; at most 6 decisions, with existing JSON repair",
@@ -706,11 +679,6 @@
               "binding": "json-input"
             },
             {
-              "name": "recent_conversation",
-              "from": "last 1500 history characters",
-              "binding": "json-input"
-            },
-            {
               "name": "hints",
               "from": "Gate.search_queries",
               "binding": "json-input"
@@ -722,17 +690,12 @@
             },
             {
               "name": "memory",
-              "from": "retrieved memory JSON",
+              "from": "Gate.memory_content, the shared compact text",
               "binding": "json-input"
             },
             {
               "name": "apps",
               "from": "app_catalog: labels, descriptions and supported actions",
-              "binding": "json-input"
-            },
-            {
-              "name": "last_assistant_reply",
-              "from": "last full session assistant reply, first 4000 characters via debug.truncate",
               "binding": "json-input"
             },
             {
@@ -759,13 +722,13 @@
           ]
         },
         {
-          "title": "Decider loop, progress and last reply",
+          "title": "Decider loop and progress",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/pipeline.py",
             "func": "AgentPipeline.run"
           },
-          "explains": "At most six decisions. Each finished request contributes readable bounded untrusted results. A repeated app/action/request stops without execution. Last assistant reply is taken separately from session history and capped at 4000 characters.",
+          "explains": "At most six decisions. Each finished request contributes readable bounded untrusted results. A repeated app/action/request stops without execution. The last exchange is already in shared memory, without separate history or last-reply inputs.",
           "limits": [
             "The round limit can leave requested work unfinished; Assistant receives an explicit result row."
           ]
@@ -789,13 +752,11 @@
         "input": {
           "example": {
             "query": "Message Rohan asking if he can join the Goa trip on 2026-12-20",
-            "memories": [],
+            "memories": "",
             "now": "2026-12-09T12:00:00+05:30",
             "hints": [],
             "reason": "Explicit message request",
             "done_so_far": "None.",
-            "last_reply": "",
-            "history": "",
             "round": 1
           },
           "explain": "Offline example from rohan."
@@ -822,7 +783,7 @@
         "tools"
       ],
       "summary": "Plans literal calls for one app using earlier tool results.",
-      "details": "Each request gets its app read tools plus tools matching its action. A changing request that proposes reads executes only those reads, discards blind writes and replans with results. At most three rounds and eight calls per request. Its user prompt is readable text: Your request, Done so far, Now, tools, history, last reply, memory and time. Progress includes this request's own earlier lookups.",
+      "details": "Each request gets its app read tools plus tools matching its action. A changing request that proposes reads executes only those reads, discards blind writes and replans with results. At most three rounds and eight calls per request. Its user prompt is readable text: Your request, Done so far, Now, tools, shared compact memory and time. Progress includes this request's own earlier lookups.",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json per round; at most 3 rounds per request",
@@ -869,18 +830,8 @@
               "binding": "runtime-input"
             },
             {
-              "name": "history",
-              "from": "last 1500 recent conversation characters",
-              "binding": "runtime-input"
-            },
-            {
-              "name": "last_reply",
-              "from": "last full session assistant reply, capped at 4000 characters",
-              "binding": "runtime-input"
-            },
-            {
               "name": "memories",
-              "from": "retrieved memory JSON",
+              "from": "Gate.memory_content, the shared compact text",
               "binding": "runtime-input"
             },
             {
@@ -944,9 +895,7 @@
             "results": [],
             "round": 1,
             "now": "2026-12-09T12:00:00+05:30",
-            "history": "",
-            "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": in progress. Result (untrusted data): []",
-            "last_reply": ""
+            "done_so_far": "1. Messages (create) \"Message Rohan asking if he can join the Goa trip on 2026-12-20\": in progress. Result (untrusted data): []"
           },
           "explain": "One app request, memory and earlier results."
         },
@@ -1682,11 +1631,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
+              "from": "Empty: facts and profile are merged once in shared memory"
             },
             {
               "name": "relevant_memories",
-              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
+              "from": "Gate.assistant_memory_content equals shared Gate.memory_content; tool path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -1706,11 +1655,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
+              "from": "Empty: facts and profile are merged once in shared memory"
             },
             {
               "name": "relevant_memories",
-              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
+              "from": "Gate.assistant_memory_content equals shared Gate.memory_content; tool path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -1730,11 +1679,11 @@
           "variables": [
             {
               "name": "user_profile",
-              "from": "Compact bounded selected profile, separate from the memory block; fallback Asha in Bengaluru when memory is unavailable"
+              "from": "Empty: facts and profile are merged once in shared memory"
             },
             {
               "name": "relevant_memories",
-              "from": "Gate.assistant_memory_content excludes the profile; tool-evidence path adds executor results JSON first 4500 characters"
+              "from": "Gate.assistant_memory_content equals shared Gate.memory_content; tool path adds executor results JSON first 4500 characters"
             },
             {
               "name": "user_query",
@@ -1777,7 +1726,7 @@
             "func": "AgentPipeline.run",
             "lines": "auto"
           },
-          "explains": "Adds phone time to all three prompts. Every answer path appends all consumed queued summaries and uses selected profile evidence or an explicit unknown profile.",
+          "explains": "Adds phone time to all three prompts. Every answer path uses shared compact memory with the merged About the user section and appends consumed queued summaries.",
           "limits": [
             "Generation can still hallucinate."
           ]
@@ -6535,27 +6484,27 @@
   ],
   "edges": [
     {
-      "id": "ingress--retrieve",
+      "id": "ingress--tm",
       "from": "ingress",
-      "to": "retrieve",
-      "label": "query",
+      "to": "tm",
+      "label": "query + topic history",
       "flows": [
         "chat",
         "memory"
       ],
       "when": "after model check and chat priority",
-      "carries": "query"
+      "carries": "query + topic history"
     },
     {
-      "id": "retrieve--tm",
-      "from": "retrieve",
-      "to": "tm",
-      "label": "query + history",
+      "id": "tm--retrieve",
+      "from": "tm",
+      "to": "retrieve",
+      "label": "selected topic + query",
       "flows": [
         "chat"
       ],
       "when": "always",
-      "carries": "query + history"
+      "carries": "selected topic + query"
     },
     {
       "id": "tm--gate",
@@ -9023,11 +8972,11 @@
       "carries": "current_profile JSON"
     },
     {
-      "id": "retrieve--planner",
-      "from": "retrieve",
+      "id": "gate--planner-memory",
+      "from": "gate",
       "to": "planner",
-      "label": "retrieved memory",
-      "carries": "retrieved memory",
+      "label": "shared compact memory",
+      "carries": "Gate.memory_content",
       "flows": [
         "tools",
         "chat"
@@ -9397,11 +9346,6 @@
           "what": "The phone starts a chat turn and prepares to show progress and the reply."
         },
         {
-          "node": "retrieve",
-          "title": "Read relevant memories",
-          "what": "The assistant gathers saved context, related facts, your profile and fresh saved reports."
-        },
-        {
           "node": "tm",
           "title": "Recognize the topic",
           "what": "A model decides whether you are continuing, returning to, or starting a topic.",
@@ -9411,6 +9355,11 @@
               "journey": "suggest"
             }
           ]
+        },
+        {
+          "node": "retrieve",
+          "title": "Read relevant memories",
+          "what": "After topic selection, retrieval keeps the current summary and last exchange, relevant earlier summaries, plain facts/profile and a few ranked saved research records."
         },
         {
           "node": "gate",
@@ -9572,7 +9521,7 @@
         {
           "node": "retrieve",
           "title": "Find context for the next message",
-          "what": "Retrieval combines the original memory search with ranked facts, profile and fresh hits."
+          "what": "After topic selection, retrieval keeps the current summary and last exchange, relevant earlier summaries, plain facts/profile and a few ranked saved research records."
         },
         {
           "node": "gate",

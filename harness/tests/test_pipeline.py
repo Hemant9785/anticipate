@@ -10,7 +10,7 @@ class FakeLLM:
     def chat_json(self,messages,**kwargs):
         self.calls+=1
         prompt=" ".join(m["content"] for m in messages)
-        if "Current topic:" in prompt:return {"is_same_topic":True,"new_topic":"General"}
+        if "You are a topic monitoring assistant." in prompt:return {"is_same_topic":True,"new_topic":"General"}
         if "Decide the single next step" in prompt:
             items=[{"app":"reminders","action":"create","request":"Call Mom tomorrow"}]
             progress=json.loads(messages[-1]["content"])["done_so_far"]

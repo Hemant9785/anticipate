@@ -79,7 +79,7 @@ def test_sufficient_calendar_question_takes_assistant_path_without_tool_plan(tmp
         calls=0
         def chat_json(self,messages,**kwargs):
             self.calls+=1;p=messages[-1]["content"]
-            if "Current topic:" in p:return {"is_same_topic":True,"new_topic":"General"}
+            if "You are a topic monitoring assistant." in p:return {"is_same_topic":True,"new_topic":"General"}
             if "current memory system" in p.lower():
                 return {"memory_sufficient":True,"must_execute":False,"reason":"known","search_queries":[],"memory_context":"Asha prefers morning appointments."}
             return {"profile_updates":{},"extracted_facts":[]}
@@ -164,8 +164,9 @@ def test_predictor_has_context_and_pipeline_topk_facts():
     pipe=AgentPipeline(llm,None,lambda:{},memory=Mem())
     retrieved=pipe._retrieve("Rohan Goa trip")
     facts=retrieved[0]["facts"]
-    assert len(facts)==14 and {f["entity"] for f in facts}>={"Rohan","Goa trip"}
-    assert retrieved[1]["profile"]=="Role: traveler"
+    from memory.context import MAX_USER_ITEMS
+    assert len(facts)==MAX_USER_ITEMS and {f["entity"] for f in facts}>={"Rohan","Goa trip"}
+    assert len(facts) + sum("profile" in item for item in retrieved) <= MAX_USER_ITEMS
 
 
 def test_turn_end_persists_interactions_for_predictor(tmp_path):

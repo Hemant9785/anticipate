@@ -75,7 +75,7 @@ def test_retrieved_private_memory_reaches_action_gate_and_reject_blocks(tmp_path
         def chat_json(self,messages,**kwargs):
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
-            if "Current topic:" in text: return {}
+            if "You are a topic monitoring assistant." in text: return {}
             if "Decide the single next step" in text:
                 items=[{"app":"web","action":"read","request":"Check VK-803 online"}]
                 progress=json.loads(messages[-1]["content"])["done_so_far"]
@@ -215,7 +215,7 @@ def test_memory_sufficient_explicit_action_and_live_request_execute_existing_too
         def chat_json(self,messages,**kwargs):
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
-            if "Current topic:" in text:return {}
+            if "You are a topic monitoring assistant." in text:return {}
             if "Decide the single next step" in text:
                 items=[{"app":REGISTRY[tool]["app"],"action":REGISTRY[tool]["action"],"request":"Requested task"}]
                 progress=json.loads(messages[-1]["content"])["done_so_far"]
