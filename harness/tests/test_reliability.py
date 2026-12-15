@@ -303,7 +303,7 @@ def test_all_inline_deliveries_render_and_no_profile_is_invented(store,clock,mon
     assert worker.take_inline("Ceramics")==[]
     assert len(worker.take_inline("Orchestra"))==1
     assert all("Asha" not in p and "Bengaluru" not in p for p in model.prompts)
-    assert any("No user profile information available" in p for p in model.prompts)
+    assert all("User profile:\n\n" in p for p in model.prompts)
 
 
 def test_inline_claim_is_atomic_and_ignores_old_or_dismissed_reports(store,clock):

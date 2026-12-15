@@ -401,9 +401,9 @@ def test_original_memory_sections_and_active_expiry_filter(tmp_path):
     class Planning:
         def run(self,q):return {"memory_sufficient":True}
     content=Gate(planning_agent=Planning()).run("Goa",retrieved,phone_clock.iso())["memory_content"]
-    for section in ("Relevant conversations:","User preferences:","Temporal messages:","FRESH FACT","Asha profile"):
+    for section in ("Related earlier topic:","About the user:","Quiet hotels","FRESH FACT","Asha profile"):
         assert section in content
-    for forbidden in ("OLD MERGER","EXPIRED PRICE","UNAPPROVED DRAFT"):
+    for forbidden in ("OLD MERGER","EXPIRED PRICE","UNAPPROVED DRAFT","Temporal messages:"):
         assert forbidden not in content
 
 

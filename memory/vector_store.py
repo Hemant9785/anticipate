@@ -107,7 +107,7 @@ class VectorStore:
         return [{"id": ident, "content": content, "metadata": meta or {}}
                 for ident, content, meta in zip(data["ids"], data["documents"], data["metadatas"])]
 
-    def rank_context(self, query: str, contents: List[str]) -> List[int]:
+    def rank_context(self, query: str, contents: List[str], with_scores=False):
         """Cosine rank with the same embedding function as the memory collections."""
         import math
         # Reuse embeddings of unchanged records across turns; discard stale entries.
@@ -127,13 +127,22 @@ class VectorStore:
             return [float(x) / length for x in vector]
         target = unit(target)
         scores = []
+        normalized = {}
         for text in contents:
             vector = unit(cached[text])
             if len(vector) != len(target):
                 raise ValueError("Inconsistent context embedding dimensions")
+            normalized[text] = vector
             scores.append(sum(a * b for a, b in zip(target, vector)))
         self._context_embeddings = cached
-        return sorted(range(len(contents)), key=lambda i: -scores[i])
+        self._context_vectors = normalized
+        order = sorted(range(len(contents)), key=lambda i: -scores[i])
+        return [(i, scores[i]) for i in order] if with_scores else order
+
+    def context_similarity(self, first: str, second: str) -> float:
+        """Compare already ranked records without another embedding request."""
+        vectors = self._context_vectors
+        return sum(a * b for a, b in zip(vectors[first], vectors[second]))
 
     # ==================== 查询方法 ====================
 

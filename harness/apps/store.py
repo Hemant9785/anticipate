@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from harness.clock import phone_clock
+from harness.paths import DATA
 
 
 def _id(prefix):
@@ -41,7 +42,7 @@ class PhoneStore:
 
     def __init__(self, db_path=None):
         self.memory_provider = lambda: None
-        self.path = Path(db_path or Path(__file__).resolve().parents[1] / "data" / "phone.db")
+        self.path = Path(db_path or DATA / "phone.db")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")

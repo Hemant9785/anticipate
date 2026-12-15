@@ -74,7 +74,7 @@ def test_gate_instantiates_original_planning_agent_with_prompt_and_maps_fake_ver
     assert Gate(no).run("What is on my calendar?",memory,now)["answerable"] is False
 
 
-def test_memory_saved_time_prefixes_each_fact_and_leaves_profile_unchanged(monkeypatch):
+def test_memory_saved_time_prefixes_plain_facts_and_shared_profile(monkeypatch):
     monkeypatch.setattr(phone_clock,"now",lambda:datetime.fromisoformat("2026-12-10T12:00:00+05:30"))
     class LLM:
         def chat_json(self,messages,**kwargs):
@@ -89,17 +89,17 @@ def test_memory_saved_time_prefixes_each_fact_and_leaves_profile_unchanged(monke
     result=Gate(llm).run("What is known?",memories,phone_clock.iso())
     prefix="As of 9 December 2026, 10:26:04 am: "
     assert prefix+"Saved knowledge" in llm.prompt
-    assert prefix+'{"entity": "Fact one"' in llm.prompt
-    assert 'As of 9 December 2026, 10:26:04 pm: {"entity": "Fact two"' in llm.prompt
+    assert prefix+"Fact one" in llm.prompt
+    assert "As of 9 December 2026, 10:26:04 pm: Fact two" in llm.prompt
     assert prefix+"Metadata date" in llm.prompt
     assert result["memory_content"].count("As of ")==5
-    assert result["assistant_memory_content"].count("As of ")==4
+    assert result["assistant_memory_content"].count("As of ")==5
     assert "As of 1 December 2026, 10:00:00 am: Likes clear answers" in result["memory_content"]
     for key in ("memory_content","assistant_memory_content"):
-        assert "Memory may be out of date. For the latest information, use web search or the phone's apps." in result[key]
+        assert "Memory may be out of date; use web search or the phone's apps for current information." in result[key]
         assert result[key].endswith(Gate.LIVE_SOURCE_NOTE)
     assert "Likes clear answers" in result["memory_content"]
-    assert "Likes clear answers" not in result["assistant_memory_content"]
+    assert result["memory_content"] == result["assistant_memory_content"]
 
 
 @pytest.mark.parametrize("item",[{"content":"Undated information"},
@@ -131,3 +131,28 @@ def test_topic_monitor_general_has_no_subject_yet(topic,shown):
     TopicMonitor(llm).run("Save that answer",topic)
     assert "Current topic: "+shown+"\n" in llm.prompt
     assert "A message that only refers back to the previous answer or asks to act on it stays on the current topic." in llm.prompt
+
+
+class _Verdict:
+    def __init__(self,verdict): self.verdict=verdict
+    def run(self,query): return {"memory_context":"","search_queries":[],**self.verdict}
+
+
+@pytest.mark.parametrize("verdict,answerable",[
+    ({"memory_sufficient":True,"must_execute":False,"needs_app_state":True},False),
+    ({"memory_sufficient":True,"must_execute":False,"needs_app_state":False},True),
+    ({"memory_sufficient":True,"must_execute":False},True),
+    ({"memory_sufficient":True,"must_execute":True,"needs_app_state":False},False)])
+def test_answers_that_depend_on_phone_apps_are_never_taken_from_memory(verdict,answerable):
+    result=Gate(None,_Verdict(verdict)).run("Prepare me for the day",[],phone_clock.iso())
+    assert result["answerable"] is answerable
+    assert result["must_execute"] is (not answerable)
+
+
+def test_planner_and_gate_prompts_think_as_the_user():
+    from core.prompts import Prompts
+    from harness.agent.prompts_p2 import TOOL_PLANNER
+    assert "Think as the user would on their own phone" in TOOL_PLANNER
+    assert "reads may cover any app" in TOOL_PLANNER
+    assert "needs_app_state" in Prompts.PLANNING
+    assert "needs_app_state" in Prompts.PLANNING.split("Output format")[1]

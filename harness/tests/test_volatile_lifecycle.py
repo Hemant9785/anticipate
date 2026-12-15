@@ -270,9 +270,9 @@ class MutationLLM(LLM):
 
     def chat_json(self, messages, **kwargs):
         prompt = " ".join(m["content"] for m in messages)
-        if "Decide the single next step" in prompt:
+        if "List, in the order they must run" in prompt:
             spec=REGISTRY[self.steps[0]["tool"]]
-            return {"next":{"app":spec["app"],"action":spec["action"],"request":"Apply the requested change"}} if json.loads(messages[-1]["content"])["done_so_far"]=="None." else {"done":True}
+            return {"steps":[{"app":spec["app"],"action":spec["action"],"request":"Apply the requested change"}]}
         if "Plan calls for this app" in prompt:
             return {"calls":[{k:v for k,v in step.items() if k in {"tool","args"}} for step in self.steps],"question":""}
         if "Summarize only supported" in prompt:
@@ -280,7 +280,7 @@ class MutationLLM(LLM):
             return {"facts": [{"text": "Fresh state observed during this turn", "tier": "volatile",
                                "source_step": r["step"]}
                               for r in results if self.observe and r.get("ok")]}
-        if "Current topic:" in prompt:
+        if "You are a topic monitoring assistant." in prompt:
             return {"is_same_topic": True, "new_topic": "General"}
         return {"memory_sufficient": False, "profile_updates": {}, "extracted_facts": []}
 

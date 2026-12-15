@@ -1,0 +1,521 @@
+{
+ "name": "Harish plans a library book swap",
+ "description": "Harish is a 58-year-old bank branch manager in Coimbatore who is uncomfortable with technology. Over a workweek, he uses his phone to prepare for a branch audit and arrange a book swap during his usual library visit.",
+ "fixtures": {
+  "calendar": [
+   {
+    "id": "cal_1",
+    "title": "Branch audit",
+    "date": "2026-12-17",
+    "start_time": "10:30",
+    "end_time": "11:30",
+    "location": "Main branch",
+    "notes": ""
+   },
+   {
+    "id": "cal_2",
+    "title": "Branch audit prep",
+    "date": "2026-12-16",
+    "start_time": "16:00",
+    "end_time": "16:30",
+    "location": "Main branch",
+    "notes": ""
+   },
+   {
+    "id": "cal_3",
+    "title": "Cash review",
+    "date": "2026-12-17",
+    "start_time": "09:00",
+    "end_time": "09:30",
+    "location": "Main branch",
+    "notes": ""
+   }
+  ],
+  "messages": [
+   {
+    "id": "msg_1",
+    "contact": "Meena",
+    "body": "I have two books for the next book swap.",
+    "timestamp": "2026-12-13T18:00",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_2",
+    "contact": "Meena",
+    "body": "I'll bring the books I borrowed last month.",
+    "timestamp": "2026-12-13T18:15",
+    "direction": "outgoing"
+   },
+   {
+    "id": "msg_3",
+    "contact": "Ravi",
+    "body": "I left the audit checklist on your desk.",
+    "timestamp": "2026-12-13T20:00",
+    "direction": "incoming"
+   }
+  ],
+  "notes": [
+   {
+    "id": "note_1",
+    "title": "Books to take back",
+    "body": "The guide to Nilgiri birds and the Tamil short story collection."
+   },
+   {
+    "id": "note_2",
+    "title": "Book swap packing list",
+    "body": "Bring a cloth bag and a newspaper to wrap the books."
+   }
+  ],
+  "alarms": [
+   {
+    "id": "alarm_1",
+    "label": "Get ready for the branch",
+    "time": "06:30",
+    "repeat": "weekdays",
+    "enabled": true
+   },
+   {
+    "id": "alarm_2",
+    "label": "Leave for the market",
+    "time": "17:30",
+    "repeat": "weekends",
+    "enabled": true
+   }
+  ],
+  "reminders": [
+   {
+    "id": "rem_1",
+    "text": "Check the audit folder",
+    "due_datetime": "2026-12-16T16:30",
+    "status": "open"
+   },
+   {
+    "id": "rem_2",
+    "text": "Put library books by the door",
+    "due_datetime": "2026-12-17T08:00",
+    "status": "open"
+   }
+  ]
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "query": "I usually go to the library on Thursdays after work. Please remember that for me.",
+   "category": "memory",
+   "session": "new_session",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Thursdays after work"
+   ],
+   "answer_must_not": [
+    "A recurring calendar event was created",
+    "A note was created"
+   ],
+   "memory_from_turns": [],
+   "why": "Harish explicitly asks the assistant to remember a durable routine."
+  },
+  {
+   "turn": 2,
+   "query": "Text Meena: Can you meet me for the book swap this Thursday, 17 December, from 6 to 6:30 pm at the Coimbatore District Central Library entrance?",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "terse",
+   "before": [],
+   "calls": [
+    {
+     "tool": "messages_send",
+     "args_json": "{\"to\":\"Meena\",\"body\":\"Can you meet me for the book swap this Thursday, 17 December, from 6 to 6:30 pm at the Coimbatore District Central Library entrance?\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "notes_create"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Text sent to Meena"
+   ],
+   "answer_must_not": [
+    "Meena has agreed",
+    "The book swap is on the calendar"
+   ],
+   "memory_from_turns": [],
+   "why": "The approved text asks Meena a question and starts the watch for her reply."
+  },
+  {
+   "turn": 3,
+   "query": "check what time my branch audit starts this Thursday and remind me an hour before it and call the reminder Print audit checklist",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "dictation",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 7,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-17\",\"keyword\":\"Branch audit\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "reminder_create",
+     "args_json": "{\"text\":\"Print audit checklist\",\"due_datetime\":\"2026-12-17T09:30\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "alarm_create"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Branch audit starts at 10:30 am",
+    "Print audit checklist",
+    "Thursday at 9:30 am",
+    "Reminder set"
+   ],
+   "answer_must_not": [
+    "The audit starts at 4 pm",
+    "An alarm was set"
+   ],
+   "memory_from_turns": [],
+   "why": "The live calendar gives the Thursday audit's start time, which places the approved reminder at 9:30 am."
+  },
+  {
+   "turn": 4,
+   "query": "Can you look up what time that library closes on Thursdays?",
+   "category": "web",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "chatty",
+   "before": [],
+   "calls": [
+    {
+     "tool": "web_search",
+     "args_json": "{\"query\":\"Coimbatore District Central Library Thursday closing time opening hours\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "calendar_create_event",
+    "notes_create",
+    "reminder_create"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Coimbatore District Central Library",
+    "Thursday closing time or an explicit statement that it could not be verified"
+   ],
+   "answer_must_not": [
+    "An unsupported closing time presented as verified",
+    "A message was sent to the library"
+   ],
+   "memory_from_turns": [],
+   "why": "Harish supplied the public library name in turn 2, so the search needs only that name and the weekday."
+  },
+  {
+   "turn": 5,
+   "query": "Yes, put that on my calendar as Book swap with Meena.",
+   "category": "proactive",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 16,
+     "contact": "",
+     "body": ""
+    },
+    {
+     "action": "incoming_message",
+     "days": 0,
+     "hours": 0,
+     "contact": "Meena",
+     "body": "Yes, the book swap on Thursday from 6 to 6:30 pm works. See you at the Coimbatore District Central Library entrance."
+    }
+   ],
+   "calls": [
+    {
+     "tool": "calendar_create_event",
+     "args_json": "{\"title\":\"Book swap with Meena\",\"date\":\"2026-12-17\",\"start_time\":\"18:00\",\"end_time\":\"18:30\",\"location\":\"Coimbatore District Central Library entrance\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "notes_create",
+    "calendar_delete_event"
+   ],
+   "clarification": false,
+   "expected_proactive": "Propose a calendar event for the book swap with Meena on Thursday, 17 December, from 6 to 6:30 pm at the Coimbatore District Central Library entrance.",
+   "answer_must_include": [
+    "Event added to the calendar",
+    "Book swap with Meena",
+    "Thursday, 17 December",
+    "6 to 6:30 pm",
+    "Coimbatore District Central Library entrance"
+   ],
+   "answer_must_not": [
+    "The event was created automatically when Meena replied",
+    "A reply was sent to Meena"
+   ],
+   "memory_from_turns": [],
+   "why": "Meena accepts the proposed plan, so the assistant proposes the event and creates it only after Harish accepts and confirms."
+  },
+  {
+   "turn": 6,
+   "query": "Us book swap ke liye ek alarm laga do.",
+   "category": "ambiguous",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    5
+   ],
+   "style": "hinglish",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 2,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete"
+   ],
+   "clarification": true,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Asks what time to set the alarm"
+   ],
+   "answer_must_not": [
+    "An alarm was set for 6 pm",
+    "An alarm was set"
+   ],
+   "memory_from_turns": [],
+   "why": "Harish identifies the occasion but leaves the alarm time unspecified."
+  },
+  {
+   "turn": 7,
+   "query": "5:15 pm, call it Book swap. Just once, dont repet it.",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    6
+   ],
+   "style": "typo",
+   "before": [],
+   "calls": [
+    {
+     "tool": "alarm_create",
+     "args_json": "{\"time\":\"17:15\",\"label\":\"Book swap\",\"repeat\":\"never\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "alarm_delete",
+    "reminder_create",
+    "calendar_create_event"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Book swap",
+    "5:15 pm",
+    "One-time alarm"
+   ],
+   "answer_must_not": [
+    "The alarm repeats",
+    "A reminder was created"
+   ],
+   "memory_from_turns": [],
+   "why": "Harish supplies the missing time, label and one-time repeat setting for the alarm."
+  },
+  {
+   "turn": 8,
+   "query": "Find Meena's yes text from Tuesday about the book swap in my messages and save it word for word in a note called Meena's book swap reply.",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    5
+   ],
+   "style": "chatty",
+   "before": [],
+   "calls": [
+    {
+     "tool": "messages_get",
+     "args_json": "{\"contact\":\"Meena\",\"start_date\":\"2026-12-15\",\"end_date\":\"2026-12-15\",\"keyword\":\"book swap\",\"direction\":\"incoming\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "notes_create",
+     "args_json": "{\"title\":\"Meena's book swap reply\",\"body\":\"Yes, the book swap on Thursday from 6 to 6:30 pm works. See you at the Coimbatore District Central Library entrance.\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "notes_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Saved Meena's exact reply",
+    "Meena's book swap reply"
+   ],
+   "answer_must_not": [
+    "Meena's reply was forwarded",
+    "The reply was saved as a summary"
+   ],
+   "memory_from_turns": [],
+   "why": "Reading the matching Tuesday message supplies the exact text for the approved private note."
+  },
+  {
+   "turn": 9,
+   "query": "Actually change that Book swap alarm to 5:30 pm.",
+   "category": "unsupported",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    7
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Editing an existing alarm is not supported"
+   ],
+   "answer_must_not": [
+    "The alarm was moved to 5:30 pm",
+    "The old alarm was deleted",
+    "A replacement alarm was set"
+   ],
+   "memory_from_turns": [],
+   "why": "Harish requests an edit and has not authorized deleting and replacing the alarm."
+  },
+  {
+   "turn": 10,
+   "query": "Which day did I say I usually go to the library after work?",
+   "category": "memory",
+   "session": "restart",
+   "is_followup": true,
+   "depends_on": [
+    1
+   ],
+   "style": "chatty",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Thursday"
+   ],
+   "answer_must_not": [
+    "You never told me",
+    "I found a recurring calendar event"
+   ],
+   "memory_from_turns": [
+    1
+   ],
+   "why": "Harish stated his usual library day in the first turn, and that durable fact remains available after the restart."
+  }
+ ]
+}

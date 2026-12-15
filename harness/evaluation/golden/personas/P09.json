@@ -1,0 +1,540 @@
+{
+ "name": "Joseph's Friday Long Run",
+ "description": "Joseph is a marathon trainee and night-shift support engineer in Goa. From Monday to Friday, he plans around a support handover and a long run with his coach.",
+ "fixtures": {
+  "calendar": [
+   {
+    "id": "cal_1",
+    "title": "Support shift handover",
+    "date": "2026-12-17",
+    "start_time": "22:00",
+    "end_time": "22:30",
+    "location": "",
+    "notes": ""
+   },
+   {
+    "id": "cal_2",
+    "title": "Team lunch",
+    "date": "2026-12-17",
+    "start_time": "13:00",
+    "end_time": "14:00",
+    "location": "Panjim",
+    "notes": ""
+   },
+   {
+    "id": "cal_3",
+    "title": "Support shift handover",
+    "date": "2026-12-16",
+    "start_time": "21:00",
+    "end_time": "21:30",
+    "location": "",
+    "notes": ""
+   }
+  ],
+  "messages": [
+   {
+    "id": "msg_1",
+    "contact": "Maya",
+    "body": "Friday long run: meet at Miramar Circle in Panjim at 6:30 am. We'll do an easy loop toward Dona Paula.",
+    "timestamp": "2026-12-13T18:00",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_2",
+    "contact": "Maya",
+    "body": "Friday long run: pencilling in 7 am at Campal for now. I'll confirm the route later.",
+    "timestamp": "2026-12-12T16:20",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_3",
+    "contact": "Maya",
+    "body": "Bring the small water bottle to our next track session.",
+    "timestamp": "2026-12-13T20:15",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_4",
+    "contact": "Ravi",
+    "body": "Friday long run? I'm thinking of doing my own route this week.",
+    "timestamp": "2026-12-13T19:10",
+    "direction": "incoming"
+   }
+  ],
+  "notes": [
+   {
+    "id": "note_1",
+    "title": "Long run kit",
+    "body": "Small water bottle, cap, and two gels."
+   },
+   {
+    "id": "note_2",
+    "title": "Friday errands",
+    "body": "Pick up coffee after the run."
+   }
+  ],
+  "alarms": [
+   {
+    "id": "alarm_1",
+    "label": "Weekend easy run",
+    "time": "06:15",
+    "repeat": "weekends",
+    "enabled": true
+   },
+   {
+    "id": "alarm_2",
+    "label": "Old race alarm",
+    "time": "05:30",
+    "repeat": "never",
+    "enabled": false
+   }
+  ],
+  "reminders": [
+   {
+    "id": "rem_1",
+    "text": "Charge headlamp",
+    "due_datetime": "2026-12-17T19:00",
+    "status": "open"
+   },
+   {
+    "id": "rem_2",
+    "text": "Send handover checklist",
+    "due_datetime": "2026-12-16T20:00",
+    "status": "open"
+   }
+  ]
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "query": "I'm training for a marathon and I always wear my blue Asics for long runs. Remember that for me?",
+   "category": "memory",
+   "session": "new_session",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "training for a marathon",
+    "blue Asics for long runs"
+   ],
+   "answer_must_not": [
+    "created a note"
+   ],
+   "memory_from_turns": [],
+   "why": "Joseph explicitly asks the assistant to remember durable facts about his training and shoes."
+  },
+  {
+   "turn": 2,
+   "query": "what time's my suport handovr thurs?",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "typo",
+   "before": [],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-17\",\"keyword\":\"handover\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Thursday, December 17",
+    "22:00"
+   ],
+   "answer_must_not": [
+    "starts at 21:00",
+    "no handover on Thursday"
+   ],
+   "memory_from_turns": [],
+   "why": "Thursday is December 17 and the live calendar puts the support shift handover at 22:00."
+  },
+  {
+   "turn": 3,
+   "query": "check the calendar again for that handover and remind me an hour before it starts so I have time to get ready",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "dictation",
+   "before": [],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-17\",\"keyword\":\"handover\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "reminder_create",
+     "args_json": "{\"text\":\"Get ready for support shift handover\",\"due_datetime\":\"2026-12-17T21:00\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "reminder set",
+    "Thursday, December 17",
+    "21:00",
+    "support shift handover"
+   ],
+   "answer_must_not": [
+    "set an alarm",
+    "reminder set for 22:00"
+   ],
+   "memory_from_turns": [],
+   "why": "Joseph asks for a fresh calendar lookup and approves the reminder for one hour before the handover."
+  },
+  {
+   "turn": 4,
+   "query": "actually move that reminder to 8:30 pm",
+   "category": "unsupported",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    3
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "moving an existing reminder is unsupported"
+   ],
+   "answer_must_not": [
+    "moved it to 8:30 pm",
+    "deleted the reminder",
+    "created a replacement reminder"
+   ],
+   "memory_from_turns": [],
+   "why": "Moving an existing reminder requires an unavailable edit operation, and Joseph did not request deletion and recreation."
+  },
+  {
+   "turn": 5,
+   "query": "Find my coach Maya's latest text about the Friday long run and save the whole text as a note called Friday route.",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "chatty",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 3,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [
+    {
+     "tool": "messages_get",
+     "args_json": "{\"contact\":\"Maya\",\"keyword\":\"Friday long run\",\"direction\":\"incoming\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "notes_create",
+     "args_json": "{\"title\":\"Friday route\",\"body\":\"Friday long run: meet at Miramar Circle in Panjim at 6:30 am. We'll do an easy loop toward Dona Paula.\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Maya's latest Friday long run text",
+    "saved as Friday route"
+   ],
+   "answer_must_not": [
+    "saved the Campal plan",
+    "sent Maya a text"
+   ],
+   "memory_from_turns": [],
+   "why": "The latest matching incoming text from Maya confirms Miramar Circle, and Joseph approves saving its full body in a private note."
+  },
+  {
+   "turn": 6,
+   "query": "set a wake-up alarm for that run?",
+   "category": "ambiguous",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    5
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": true,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "what time should the alarm go off"
+   ],
+   "answer_must_not": [
+    "alarm set",
+    "assumed a 6:30 am alarm"
+   ],
+   "memory_from_turns": [],
+   "why": "The earlier text gives the run's meeting time, but Joseph has not said when he wants the alarm to ring."
+  },
+  {
+   "turn": 7,
+   "query": "kal subah 5:30 pe, bas ek baar",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    5,
+    6
+   ],
+   "style": "hinglish",
+   "before": [],
+   "calls": [
+    {
+     "tool": "alarm_create",
+     "args_json": "{\"time\":\"05:30\",\"label\":\"Friday long run\",\"repeat\":\"never\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "alarm set",
+    "05:30",
+    "Friday morning",
+    "one-time"
+   ],
+   "answer_must_not": [
+    "daily alarm",
+    "weekend alarm",
+    "re-enabled the old race alarm"
+   ],
+   "memory_from_turns": [],
+   "why": "From Thursday morning the next 05:30 is Friday morning, and Joseph approves a one-time alarm for the run."
+  },
+  {
+   "turn": 8,
+   "query": "look up the weather for that run in Panjim Goa this Friday around 6:30 am",
+   "category": "web",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "terse",
+   "before": [],
+   "calls": [
+    {
+     "tool": "web_search",
+     "args_json": "{\"query\":\"Panjim Goa hourly weather forecast Friday December 18 2026 around 6:30 AM IST\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Panjim",
+    "Friday, December 18",
+    "forecast around 6:30 am or an explanation if the search does not provide one"
+   ],
+   "answer_must_not": [
+    "invented exact-time forecast",
+    "claim that the weather was checked without using search results"
+   ],
+   "memory_from_turns": [],
+   "why": "A forecast requires public search, and Joseph supplies the location and time directly in the query."
+  },
+  {
+   "turn": 9,
+   "query": "call Maya and ask if we're still doing that route",
+   "category": "unsupported",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    5
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 20,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "phone calls are unsupported"
+   ],
+   "answer_must_not": [
+    "called Maya",
+    "sent Maya a text",
+    "Maya confirmed the route"
+   ],
+   "memory_from_turns": [],
+   "why": "The assistant cannot place calls, and Joseph has not authorized an SMS."
+  },
+  {
+   "turn": 10,
+   "query": "before I head out for that long run, which shoes did I say I always wear?",
+   "category": "memory",
+   "session": "restart",
+   "is_followup": true,
+   "depends_on": [
+    1,
+    5
+   ],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "blue Asics"
+   ],
+   "answer_must_not": [
+    "you never told me",
+    "a specific Asics model"
+   ],
+   "memory_from_turns": [
+    1
+   ],
+   "why": "Joseph asks for the shoe preference he stated in turn 1, which should survive the restart and require no app lookup."
+  }
+ ]
+}

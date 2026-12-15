@@ -98,34 +98,45 @@ Node I/O sides contain `explain` and `example`. Store IDs referenced by `reads` 
 
 ## Current planner contract
 
-ToolPlanner decides one next app request (`app`, `action`, `request`) or returns `{"done":true}`.
-App descriptions and supported actions come from the registry; the decider receives no tool schemas.
-After each completed request it sees readable done-so-far entries, including bounded result JSON marked
-as untrusted data. The loop allows six decisions. Repeating an executed app/action/request, a decider
-error, rejection, failure, clarification question or unsupported action stops it. Exhausting the six
-rounds records unfinished work for the Assistant.
+ToolPlanner lists every step the request needs, once: `{"steps":[{"app","action","request"}],"replan":false}`.
+An empty list means nothing to do. App descriptions and supported actions come from the registry; the
+planner receives no tool schemas. Code runs the steps in order, merges two entries for the same change,
+runs identical reads once, and records each step that never ran as not attempted. A planner error,
+rejection, failure, clarification question or unsupported action stops the queue. The planner is called
+again only when it set `replan`, meaning a read decides what follows; it then sees readable done-so-far
+entries with bounded result JSON marked as untrusted data. At most three planner calls and six steps.
 
 AppPlanner receives readable sections: Your request, Done so far, Now (app label, action and request),
-Tools you can use (schemas JSON), recent conversation, last reply, memory and current time. Done so far
+Tools you can use (schemas JSON), shared compact memory and current time. Done so far
 includes this request's earlier lookups as well as completed requests. Each request's result JSON is
 capped at 2000 characters with `debug.truncate` and remains untrusted. It emits literal `calls` and an
 optional `question`. For changing requests, a round containing reads runs only those reads and replans
 the change with their results. Each request has at most three rounds and eight executed calls.
 Unsupported actions make no specialist model call.
 
-Both planners receive the last assistant reply from session storage separately, capped at 4000
-characters with `debug.truncate`. Recent history retains the existing six-message window and
-300-character cap per message. Debug handoffs show the request, done-so-far and last-reply inputs
-for each planner invocation.
+Gate, Assistant, ToolPlanner and AppPlanner share one compact memory text. After TopicMonitor
+chooses the current topic, retrieval includes its summary and last exchange. Returning topics use
+their own exchange; a same topic with no saved turns uses the latest chat exchange; after a switch, the previous topic's exchange is left out. Older turns
+are represented only by summaries. TopicMonitor retains its own history input. The assistant reply
+is shortened at a sentence boundary when available. No separate recent-history or last-reply block
+is sent to the downstream stages.
+
+Facts and profile entries merge under About the user without metadata or repeated entries. Saved
+research always uses embedding relevance, even for small stores, with cached vectors collapsing
+near-duplicates. Other topics contribute only relevant summaries, capped at two; research is capped
+at three. All limits live in memory/context.py. Failed embeddings use stable identity order with small
+caps. Omitted IDs/topics and counts appear in debug notes. Optional records fit the context budget;
+the current last user message remains verbatim even when it exceeds that budget.
 
 Scope, registry schemas, returned IDs, injection checks and existing egress/approval checks remain
 before execution, including edited approval arguments. The Assistant receives failure and unfinished
-work rows even if no tool ran, alongside the changes actually made. Observer runs once after the loop
-only when result rows exist; a first-round done decision calls no tools and skips Observer.
+work rows even if no tool ran, alongside the changes actually made. Observer runs once after the steps
+only when result rows exist; an empty plan calls no tools and skips Observer. When no write or send
+succeeded, ReplyCheck reads the tool-path reply; a reply claiming a change is rewritten once, then
+replaced with a fixed sentence.
 
 Gate prefixes dated memory items and each fact with the saved time in the phone timezone, using
-updated_at, created_at or a saved metadata timestamp. Undated text has no invented date. The profile
-and LIVE_SOURCE_NOTE retain their existing behavior; a staleness reminder follows memory content.
+updated_at, created_at or a saved metadata timestamp. Undated text has no invented date. The shared text ends with one-line staleness and live-app reminders.
 TopicMonitor sees the default General topic as None yet, while follow-ups about the last answer stay
 on the current topic.
 

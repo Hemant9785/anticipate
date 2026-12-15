@@ -75,11 +75,11 @@ def test_retrieved_private_memory_reaches_action_gate_and_reject_blocks(tmp_path
         def chat_json(self,messages,**kwargs):
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
-            if "Current topic:" in text: return {}
-            if "Decide the single next step" in text:
+            if "You are a topic monitoring assistant." in text: return {}
+            if "List, in the order they must run" in text:
                 items=[{"app":"web","action":"read","request":"Check VK-803 online"}]
                 progress=json.loads(messages[-1]["content"])["done_so_far"]
-                return {"next":items[0]} if items and progress=="None." else {"done":True}
+                return {"steps":items if progress=="None." else []}
             if "Plan calls for this app" in text: return {"calls":[{"tool":"web_search","args":{"query":"Check VK-803"}}],"question":""}
             if "Summarize only" in text: return {"facts":[]}
             return {"memory_sufficient":True,"must_execute":True}
@@ -92,7 +92,7 @@ def test_retrieved_private_memory_reaches_action_gate_and_reject_blocks(tmp_path
     async def reject(card): cards.append(card);return {"decision":"reject"}
     result=asyncio.run(pipe.run("Check the reservation online",request_confirmation=reject))
     assert cards[0]["kind"]=="egress" and cards[0]["egress"]["source_memories"]
-    assert not result["tools_used"] and llm.calls==6
+    assert not result["tools_used"] and llm.calls==7
 
 
 @pytest.mark.parametrize("value", ["PK-448","Amara Dale"])
@@ -138,17 +138,18 @@ def step(tool="notes_delete",args=None,**extra):
 
 
 @pytest.mark.parametrize("plan", [None,[], {"done":False}, {"done":1},
-    {"next":{}},{"next":[]},{"next":"x"},{"requests":[]},
-    {"next":{"app":[],"action":"read","request":"x"}},
-    {"next":{"app":"missing","action":"read","request":"x"}},
-    {"next":{"app":"notes","action":[],"request":"x"}},
-    {"next":{"app":"notes","action":"send","request":"x"}},
-    {"next":{"app":"notes","action":"read","request":""}},
-    {"done":True,"next":{"app":"notes","action":"read","request":"x"}}])
+    {"steps":{}},{"steps":"x"},{"steps":[{}]},{"steps":["x"]},{"requests":[]},
+    {"steps":[{"app":[],"action":"read","request":"x"}]},
+    {"steps":[{"app":"missing","action":"read","request":"x"}]},
+    {"steps":[{"app":"notes","action":[],"request":"x"}]},
+    {"steps":[{"app":"notes","action":"send","request":"x"}]},
+    {"steps":[{"app":"notes","action":"read","request":""}]},
+    {"steps":[{"app":"notes","action":"read","request":"x"},{"app":"missing","action":"read","request":"x"}]},
+    {"done":True,"steps":[{"app":"notes","action":"read","request":"x"}]}])
 def test_malformed_plan_never_crashes_or_keeps_partial_actions(plan):
     llm=Reply(plan)
     result=ToolPlanner(llm).run("Update the workshop schedule",[],phone_clock.iso())
-    assert "next" not in result and result["error"] and llm.calls==1
+    assert "steps" not in result and result["error"] and llm.calls==1
 
 
 @pytest.mark.parametrize("call", [None,step(tool=[]),step(args={"note_id":{"id":"n3"}}),
@@ -165,11 +166,11 @@ def test_malformed_calls_never_validate(call):
     ("web_search",{"query":"Mangrove restoration methods","max_results":3})])
 def test_valid_registry_calls_are_unchanged(tool,args):
     request={"app":REGISTRY[tool]["app"],"action":REGISTRY[tool]["action"],"request":"Do the requested task"}
-    assert ToolPlanner(Reply({"next":request})).run("Request",[],phone_clock.iso())=={"next":request}
+    assert ToolPlanner(Reply({"steps":[request]})).run("Request",[],phone_clock.iso())=={"steps":[request],"replan":False}
     plan={"calls":[{"tool":tool,"args":args}],"question":""}
     assert AppPlanner(Reply(plan)).run("Request",[],phone_clock.iso(),request,[])==plan
     assert validate_call(plan["calls"][0],app_tools(request),{}) is None
-    assert ToolPlanner(Reply({"done":True})).run("A statement",[],phone_clock.iso())=={"done":True}
+    assert ToolPlanner(Reply({"done":True})).run("A statement",[],phone_clock.iso())=={"steps":[],"replan":False}
 
 
 @pytest.mark.parametrize("tool,key", [("notes_delete","note_id"),("calendar_delete_event","event_id"),("alarm_delete","alarm_id"),("reminder_delete","reminder_id")])
@@ -215,11 +216,11 @@ def test_memory_sufficient_explicit_action_and_live_request_execute_existing_too
         def chat_json(self,messages,**kwargs):
             self.calls+=1
             text=" ".join(m["content"] for m in messages)
-            if "Current topic:" in text:return {}
-            if "Decide the single next step" in text:
+            if "You are a topic monitoring assistant." in text:return {}
+            if "List, in the order they must run" in text:
                 items=[{"app":REGISTRY[tool]["app"],"action":REGISTRY[tool]["action"],"request":"Requested task"}]
                 progress=json.loads(messages[-1]["content"])["done_so_far"]
-                return {"next":items[0]} if items and progress=="None." else {"done":True}
+                return {"steps":items if progress=="None." else []}
             if "Plan calls for this app" in text:return {"calls":[{"tool":tool,"args":args}],"question":""}
             if "Summarize only" in text:return {"facts":[]}
             return {"memory_sufficient":True,"must_execute":True}
@@ -230,7 +231,7 @@ def test_memory_sufficient_explicit_action_and_live_request_execute_existing_too
     pipe._write_memory=lambda *a:{};pipe._save_conversation=lambda *a:None
     async def approve(card):return {"decision":"approve"}
     result=asyncio.run(pipe.run("Set the equipment reminder" if tool=="reminder_create" else "Which alarms are enabled now?",request_confirmation=approve))
-    assert result["tools_used"]==[tool] and calls==[args] and llm.calls==7
+    assert result["tools_used"]==[tool] and calls==[args] and llm.calls==(6 if REGISTRY[tool]["kind"]!="read" else 7)
 
 
 def test_all_setting_types_ranges_and_threshold_relationships(server):
@@ -284,14 +285,14 @@ def test_several_none_or_missing_index_never_pick_an_item(result, ref):
 
 def test_stray_words_cannot_hide_extra_decisions_or_bad_requests():
     request={"app":"alarms","action":"create","request":"Set an alarm at 05:45"}
-    assert ToolPlanner(Reply({"next":request})).run("set an alarm",[],"")=={"next":request}
-    for decision in ({"next":[request,"action"]},{"next":request,"action":"read"},
-                     {"next":{**request,"app":"missing"}}, {"next":request,"done":True}):
+    assert ToolPlanner(Reply({"steps":[request]})).run("set an alarm",[],"")=={"steps":[request],"replan":False}
+    for decision in ({"steps":[request,"action"]},{"steps":[request],"action":"read"},
+                     {"steps":[{**request,"app":"missing"}]}, {"steps":[request],"done":True}):
         bad=ToolPlanner(Reply(decision)).run("set an alarm",[],"")
-        assert "next" not in bad and bad["error"]
+        assert "steps" not in bad and bad["error"]
 
 
-@pytest.mark.parametrize("plan",[{},{"next":None},{"done":True,"next":None}])
+@pytest.mark.parametrize("plan",[{},{"done":True},{"steps":[]}])
 def test_empty_decisions_mean_done(plan):
-    assert ToolPlanner(Reply(plan)).run("thanks",[],"")=={"done":True}
+    assert ToolPlanner(Reply(plan)).run("thanks",[],"")=={"steps":[],"replan":False}
 

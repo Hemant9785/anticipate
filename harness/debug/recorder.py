@@ -17,10 +17,11 @@ from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, is_dataclass
 from enum import Enum
 from pathlib import Path
+from harness.paths import DATA
 
 MAX_TEXT = 200 * 1024
 MAX_RUNS = 200
-PATH = Path(__file__).resolve().parents[1] / "data" / "debug" / "trace.db"
+PATH = DATA / "debug" / "trace.db"
 current_run = contextvars.ContextVar("debug_run", default=None)
 current_step = contextvars.ContextVar("debug_step", default=None)
 _disabled = contextvars.ContextVar("debug_disabled", default=False)
