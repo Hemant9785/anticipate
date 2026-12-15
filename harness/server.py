@@ -27,9 +27,10 @@ from harness.agent.due import DueScheduler
 from harness.suggest.service import SuggestService
 from harness.settings import validate_settings
 from harness.debug import recorder as debug
+from harness.paths import DATA
 
 BASE=Path(__file__).resolve().parent
-DATA=BASE/"data"; DATA.mkdir(exist_ok=True)
+DATA.mkdir(parents=True,exist_ok=True)
 SETTINGS_PATH=DATA/"settings.json"
 DEFAULT={"debug_trace":True,"endpoint":"http://localhost:11434","model":"gemma4:e4b","embedding_model":"nomic-embed-text","temperature":0.3,"num_ctx":8192,"auto_approve_write_self":False,"idle_auto":False,"idle_after_seconds":20,"idle_max_items":2,"idle_max_llm_calls":12,"push_threshold":70,"queue_threshold":40,"evaluator_threshold":40,"suggest_enabled":True,"suggest_topic_followups":2,"suggest_top_k":4,"suggest_reply_max_chars":4000,"suggest_recent_messages":6,"suggest_cooldown_messages":10,"suggest_pattern_max_chars":1000,"suggest_user_msg_max_chars":240,"suggest_agent_prompt_max_chars":4000}
 

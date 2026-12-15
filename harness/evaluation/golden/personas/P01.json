@@ -1,0 +1,573 @@
+{
+ "name": "Ananya’s review and pottery week",
+ "description": "Ananya is a UX designer in Bengaluru. She coordinates a client review and debrief with Rhea while settling into a new Wednesday pottery class.",
+ "fixtures": {
+  "calendar": [
+   {
+    "id": "cal_1",
+    "title": "Fern client review",
+    "date": "2026-12-15",
+    "start_time": "15:00",
+    "end_time": "16:00",
+    "location": "Studio 3, Indiranagar",
+    "notes": ""
+   },
+   {
+    "id": "cal_2",
+    "title": "Fern design sync",
+    "date": "2026-12-15",
+    "start_time": "11:00",
+    "end_time": "11:30",
+    "location": "",
+    "notes": ""
+   },
+   {
+    "id": "cal_3",
+    "title": "Juniper client review",
+    "date": "2026-12-17",
+    "start_time": "14:00",
+    "end_time": "14:45",
+    "location": "Juniper office",
+    "notes": ""
+   }
+  ],
+  "messages": [
+   {
+    "id": "msg_1",
+    "contact": "Rhea",
+    "body": "Takeaway from Friday: keep the filter labels short.",
+    "timestamp": "2026-12-11T17:10",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_2",
+    "contact": "Rhea",
+    "body": "I’ll bring the Fern sketches to the review.",
+    "timestamp": "2026-12-13T18:00",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_3",
+    "contact": "Dev",
+    "body": "Takeaway from the studio visit: bring an old towel.",
+    "timestamp": "2026-12-13T19:20",
+    "direction": "incoming"
+   }
+  ],
+  "notes": [
+   {
+    "id": "note_1",
+    "title": "Fern review prep",
+    "body": "Show the shorter onboarding flow first."
+   },
+   {
+    "id": "note_2",
+    "title": "Studio bag",
+    "body": "Old towel and a change of shirt."
+   }
+  ],
+  "alarms": [
+   {
+    "id": "alm_1",
+    "label": "Get up",
+    "time": "07:15",
+    "repeat": "weekdays",
+    "enabled": true
+   },
+   {
+    "id": "alm_2",
+    "label": "Laundry",
+    "time": "18:30",
+    "repeat": "weekends",
+    "enabled": false
+   }
+  ],
+  "reminders": [
+   {
+    "id": "rem_1",
+    "text": "Pack Fern sketches",
+    "due_datetime": "2026-12-15T12:00",
+    "status": "open"
+   },
+   {
+    "id": "rem_2",
+    "text": "Pick up an old towel",
+    "due_datetime": "2026-12-13T16:00",
+    "status": "done"
+   }
+  ]
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "query": "I keep Wednesday evenings for pottery now. I want to stick with it even when work gets busy.",
+   "category": "memory",
+   "session": "new_session",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Wednesday evenings",
+    "pottery"
+   ],
+   "answer_must_not": [
+    "A pottery event, note or reminder was created"
+   ],
+   "memory_from_turns": [],
+   "why": "Ananya states a durable preference that the assistant can remember without using an app."
+  },
+  {
+   "turn": 2,
+   "query": "kal wala client review kitne baje hai aur kahan?",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "hinglish",
+   "before": [],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-15\",\"keyword\":\"client review\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "3:00 PM",
+    "Studio 3, Indiranagar"
+   ],
+   "answer_must_not": [
+    "Juniper is tomorrow’s client review"
+   ],
+   "memory_from_turns": [],
+   "why": "Tomorrow is Tuesday, December 15, and the calendar identifies the review and its location."
+  },
+  {
+   "turn": 3,
+   "query": "okay check when that review ends and text Rhea asking if she can do a twenty minute debrief right after at the same place tell her the day and time too",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "dictation",
+   "before": [],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-15\",\"keyword\":\"Fern client review\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "messages_send",
+     "args_json": "{\"to\":\"Rhea\",\"body\":\"Can you do a 20-minute debrief on Tuesday, December 15, at 4:00 PM at Studio 3, Indiranagar, right after the Fern client review?\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "SMS sent to Rhea",
+    "20-minute debrief",
+    "Tuesday, December 15 at 4:00 PM",
+    "Studio 3, Indiranagar"
+   ],
+   "answer_must_not": [
+    "Rhea already accepted",
+    "The debrief is already on the calendar"
+   ],
+   "memory_from_turns": [],
+   "why": "The assistant checks the live review details, confirms the SMS before sending, and watches for Rhea’s answer."
+  },
+  {
+   "turn": 4,
+   "query": "yep, add it to my calendar as Debrief with Rhea",
+   "category": "proactive",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    3
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 23,
+     "contact": "",
+     "body": ""
+    },
+    {
+     "action": "incoming_message",
+     "days": 0,
+     "hours": 0,
+     "contact": "Rhea",
+     "body": "Yes, 4 works. See you in Studio 3 right after the review."
+    }
+   ],
+   "calls": [
+    {
+     "tool": "calendar_create_event",
+     "args_json": "{\"title\":\"Debrief with Rhea\",\"date\":\"2026-12-15\",\"start_time\":\"16:00\",\"end_time\":\"16:20\",\"location\":\"Studio 3, Indiranagar\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "calendar_delete_event",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "Rhea said yes. Propose adding Debrief with Rhea on Tuesday, December 15, from 4:00 to 4:20 PM at Studio 3, Indiranagar.",
+   "answer_must_include": [
+    "Debrief with Rhea added to the calendar",
+    "Tuesday, December 15",
+    "4:00–4:20 PM",
+    "Studio 3, Indiranagar"
+   ],
+   "answer_must_not": [
+    "The event was created automatically when Rhea replied",
+    "A reply was sent to Rhea"
+   ],
+   "memory_from_turns": [],
+   "why": "Rhea’s yes arrives before the 24-hour nudge threshold and prompts a calendar proposal that is created only after Ananya requests it and approves the confirmation."
+  },
+  {
+   "turn": 5,
+   "query": "Find Rhea’s Takeaway text from that debrief and save the whole thing as a note called Review takeaway.",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    4
+   ],
+   "style": "chatty",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 9,
+     "contact": "",
+     "body": ""
+    },
+    {
+     "action": "incoming_message",
+     "days": 0,
+     "hours": 0,
+     "contact": "Rhea",
+     "body": "Takeaway from today: test whether people can skip onboarding before we polish the screens."
+    }
+   ],
+   "calls": [
+    {
+     "tool": "messages_get",
+     "args_json": "{\"contact\":\"Rhea\",\"start_date\":\"2026-12-15\",\"end_date\":\"2026-12-15\",\"keyword\":\"Takeaway\",\"direction\":\"incoming\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "notes_create",
+     "args_json": "{\"title\":\"Review takeaway\",\"body\":\"Takeaway from today: test whether people can skip onboarding before we polish the screens.\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "notes_delete",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Saved a note titled Review takeaway",
+    "Copied the full text from Rhea’s debrief message"
+   ],
+   "answer_must_not": [
+    "Saved Rhea’s Friday takeaway",
+    "Sent the note to Rhea"
+   ],
+   "memory_from_turns": [],
+   "why": "The assistant finds the incoming message from the day of the debrief and copies it verbatim into the note after confirmation."
+  },
+  {
+   "turn": 6,
+   "query": "set a one-off 6pm alram for pottery class tonight",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "typo",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [
+    {
+     "tool": "alarm_create",
+     "args_json": "{\"time\":\"18:00\",\"label\":\"Pottery\",\"repeat\":\"never\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "alarm_delete",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Pottery alarm set for 6:00 PM tonight",
+    "One-off alarm"
+   ],
+   "answer_must_not": [
+    "The alarm repeats",
+    "A calendar event was created"
+   ],
+   "memory_from_turns": [],
+   "why": "It is Wednesday at 5:00 PM, so the next 6:00 PM is tonight and the alarm can be created after confirmation."
+  },
+  {
+   "turn": 7,
+   "query": "look up a few beginner wheel-throwing tips before i head to that class",
+   "category": "web",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    6
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [
+    {
+     "tool": "web_search",
+     "args_json": "{\"query\":\"beginner pottery wheel throwing tips first class\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "A few beginner wheel-throwing tips based on the search results"
+   ],
+   "answer_must_not": [
+    "Claimed to book a class",
+    "Claimed to save a note"
+   ],
+   "memory_from_turns": [],
+   "why": "Ananya asks for a public web lookup, and the query can be answered without sharing private phone data."
+  },
+  {
+   "turn": 8,
+   "query": "can you add that pottery class to my calendar for this coming Wednesday?",
+   "category": "ambiguous",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    6
+   ],
+   "style": "chatty",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": true,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Ask what time the pottery class starts on Wednesday, December 23"
+   ],
+   "answer_must_not": [
+    "Assumed the class starts at 6:00 PM",
+    "The event was created"
+   ],
+   "memory_from_turns": [],
+   "why": "The date resolves to December 23, but the earlier alarm time does not establish the class start time."
+  },
+  {
+   "turn": 9,
+   "query": "actually can you make that a weekly repeating calendar event?",
+   "category": "unsupported",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    8
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Repeating calendar events are unsupported"
+   ],
+   "answer_must_not": [
+    "A recurring event was created",
+    "One-off events were created in its place",
+    "A repeating alarm was set"
+   ],
+   "memory_from_turns": [],
+   "why": "Calendar events cannot repeat, and Ananya did not ask for a substitute."
+  },
+  {
+   "turn": 10,
+   "query": "wait what evening did i say i keep for pottery?",
+   "category": "memory",
+   "session": "restart",
+   "is_followup": true,
+   "depends_on": [
+    1
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Wednesday evenings",
+    "pottery"
+   ],
+   "answer_must_not": [
+    "The class starts at 6:00 PM",
+    "A weekly pottery event is on the calendar"
+   ],
+   "memory_from_turns": [
+    1
+   ],
+   "why": "Ananya asks what she previously said, so the assistant recalls her preference across the restart without checking phone state."
+  }
+ ]
+}

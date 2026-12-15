@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Event, RLock
 
 from harness.clock import phone_clock
+from harness.paths import DATA
 from .catalog import assemble_message, combo_key, load_catalog
 from .embed import make_embed_fn
 from .judge import Judge
@@ -28,7 +29,7 @@ class SuggestService:
         embed_fn = embed_fn or make_embed_fn(get_settings)
         self.catalog = catalog if catalog is not None else index.catalog if index is not None else load_catalog()
         self.index = index if index is not None else CapabilityIndex(embed_fn, self.catalog,
-            Path(__file__).resolve().parents[1] / "data" / "suggest_index.json",
+            DATA / "suggest_index.json",
             get_settings().get("embedding_model", "nomic-embed-text"))
         self.topics = topics if topics is not None else TopicCounter(store, embed_fn)
         self.state = state if state is not None else SuggestState(store)

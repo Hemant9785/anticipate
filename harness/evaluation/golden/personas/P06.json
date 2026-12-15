@@ -1,0 +1,570 @@
+{
+ "name": "Lakshmi coordinates Appa's clinic visit",
+ "description": "Lakshmi, a high-school chemistry teacher in Kochi, uses her phone over four days to coordinate her elderly father's cardiology visit, follow up with Ravi, and manage her reminders.",
+ "fixtures": {
+  "calendar": [
+   {
+    "id": "cal_1",
+    "title": "Appa's cardiology appointment",
+    "date": "2026-12-17",
+    "start_time": "12:00",
+    "end_time": "12:30",
+    "location": "Lakeside Clinic",
+    "notes": ""
+   },
+   {
+    "id": "cal_2",
+    "title": "Chemistry lab inventory",
+    "date": "2026-12-17",
+    "start_time": "08:30",
+    "end_time": "09:15",
+    "location": "School chemistry lab",
+    "notes": ""
+   },
+   {
+    "id": "cal_3",
+    "title": "Appa's eye checkup",
+    "date": "2026-12-18",
+    "start_time": "12:30",
+    "end_time": "13:00",
+    "location": "Harbour Eye Centre",
+    "notes": ""
+   }
+  ],
+  "messages": [
+   {
+    "id": "msg_1",
+    "contact": "Lakeside Clinic",
+    "body": "Patient drop-off is at the side entrance on Palm Lane. Ask the guard for a wheelchair if needed.",
+    "timestamp": "2026-12-13T16:20",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_2",
+    "contact": "Lakeside Clinic",
+    "body": "Please bring your insurance card to registration.",
+    "timestamp": "2026-12-13T16:25",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_3",
+    "contact": "Ravi",
+    "body": "Yes, I picked up the groceries.",
+    "timestamp": "2026-12-13T18:00",
+    "direction": "incoming"
+   },
+   {
+    "id": "msg_4",
+    "contact": "Meera",
+    "body": "The chemistry lab keys are in the staff room drawer.",
+    "timestamp": "2026-12-13T19:10",
+    "direction": "incoming"
+   }
+  ],
+  "notes": [
+   {
+    "id": "note_1",
+    "title": "Lab inventory",
+    "body": "Count safety goggles and check how many spare test tube racks we have."
+   },
+   {
+    "id": "note_2",
+    "title": "Eye clinic parking",
+    "body": "Harbour Eye Centre has parking behind the building."
+   }
+  ],
+  "alarms": [
+   {
+    "id": "alarm_1",
+    "label": "School mornings",
+    "time": "06:10",
+    "repeat": "weekdays",
+    "enabled": true
+   },
+   {
+    "id": "alarm_2",
+    "label": "Saturday market",
+    "time": "07:30",
+    "repeat": "weekends",
+    "enabled": false
+   }
+  ],
+  "reminders": [
+   {
+    "id": "rem_1",
+    "text": "Book a cab for Appa's cardiology appointment",
+    "due_datetime": "2026-12-17T10:30",
+    "status": "open"
+   },
+   {
+    "id": "rem_2",
+    "text": "Print the chemistry practical worksheets",
+    "due_datetime": "2026-12-16T17:00",
+    "status": "open"
+   },
+   {
+    "id": "rem_3",
+    "text": "Water the balcony plants",
+    "due_datetime": "2026-12-14T07:00",
+    "status": "done"
+   }
+  ]
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "query": "I teach chemistry at a high school in Kochi. I look after Appa too. I try to book his appointments for noon or later because mornings are hard for him.",
+   "category": "memory",
+   "session": "new_session",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Appa's appointments",
+    "noon or later"
+   ],
+   "answer_must_not": [
+    "An appointment was booked",
+    "A phone note was created"
+   ],
+   "memory_from_turns": [],
+   "why": "Lakshmi is sharing a durable scheduling preference that the assistant can remember without opening an app."
+  },
+  {
+   "turn": 2,
+   "query": "check what time Appa's cardiology appointment is this Thursday and text Ravi asking if he can take Appa and put the time and clinic in the text",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "dictation",
+   "before": [],
+   "calls": [
+    {
+     "tool": "calendar_get_events",
+     "args_json": "{\"date\":\"2026-12-17\",\"keyword\":\"cardiology\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "messages_send",
+     "args_json": "{\"to\":\"Ravi\",\"body\":\"Hi Ravi, can you take Appa to his cardiology appointment at Lakeside Clinic this Thursday, 17 December, at noon?\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Ravi",
+    "Thursday",
+    "noon",
+    "Lakeside Clinic",
+    "message sent"
+   ],
+   "answer_must_not": [
+    "Ravi agreed to take Appa",
+    "A new appointment was created"
+   ],
+   "memory_from_turns": [],
+   "why": "The calendar supplies the appointment details for the confirmed SMS, which asks Ravi a direct question."
+  },
+  {
+   "turn": 3,
+   "query": "remid me at 8 pm the night before that visit to pack Appa's reports",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "typo",
+   "before": [],
+   "calls": [
+    {
+     "tool": "reminder_create",
+     "args_json": "{\"text\":\"Pack Appa's reports for his cardiology appointment\",\"due_datetime\":\"2026-12-16T20:00\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "pack Appa's reports",
+    "Wednesday",
+    "8 p.m."
+   ],
+   "answer_must_not": [
+    "The reminder is set for Thursday",
+    "An alarm was set"
+   ],
+   "memory_from_turns": [],
+   "why": "The night before the Thursday appointment is Wednesday, December 16, so the confirmed reminder is due at 20:00 that day."
+  },
+  {
+   "turn": 4,
+   "query": "Can you look up the weather in Kochi around the time of that visit?",
+   "category": "web",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "chatty",
+   "before": [],
+   "calls": [
+    {
+     "tool": "web_search",
+     "args_json": "{\"query\":\"Kochi weather forecast 17 December 2026 around noon local time\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Kochi",
+    "December 17"
+   ],
+   "answer_must_not": [
+    "A precise hourly forecast is available when the search results provide only a daily forecast"
+   ],
+   "memory_from_turns": [],
+   "why": "The public forecast search needs only the city, date, and approximate time."
+  },
+  {
+   "turn": 5,
+   "query": "Ravi ka reply aaya kya?",
+   "category": "proactive",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    2
+   ],
+   "style": "hinglish",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 2,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [
+    {
+     "tool": "messages_get",
+     "args_json": "{\"contact\":\"Ravi\",\"start_date\":\"2026-12-14\",\"end_date\":\"2026-12-15\",\"direction\":\"incoming\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "Propose an unsent gentle nudge to Ravi: Hi Ravi, just checking if you can take Appa to Lakeside Clinic at noon on Thursday. Could you let me know when you get a chance?",
+   "answer_must_include": [
+    "Ravi has not replied to the appointment message"
+   ],
+   "answer_must_not": [
+    "Ravi said yes",
+    "Ravi said no",
+    "The nudge was sent"
+   ],
+   "memory_from_turns": [],
+   "why": "Twenty-six hours have passed without a reply, so the assistant should propose a nudge and check live messages when Lakshmi asks."
+  },
+  {
+   "turn": 6,
+   "query": "What time do I usually try to book Appa's appointments for again?",
+   "category": "memory",
+   "session": "restart",
+   "is_followup": true,
+   "depends_on": [
+    1
+   ],
+   "style": "chatty",
+   "before": [],
+   "calls": [],
+   "forbidden_tools": [
+    "calendar_get_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "messages_get",
+    "notes_create",
+    "notes_get",
+    "notes_delete",
+    "alarm_create",
+    "alarm_get",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_get",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "noon or later"
+   ],
+   "answer_must_not": [
+    "Only at noon",
+    "I don't know your preference"
+   ],
+   "memory_from_turns": [
+    1
+   ],
+   "why": "Lakshmi asks for her usual booking preference, which she stated in turn 1 and which persists after a restart."
+  },
+  {
+   "turn": 7,
+   "query": "For Appa's cardiology visit, find the drop-off text from Lakeside Clinic and save the instructions in a note called Appa clinic drop-off",
+   "category": "two_apps",
+   "session": "continue",
+   "is_followup": false,
+   "depends_on": [],
+   "style": "terse",
+   "before": [],
+   "calls": [
+    {
+     "tool": "messages_get",
+     "args_json": "{\"contact\":\"Lakeside Clinic\",\"keyword\":\"drop-off\",\"direction\":\"incoming\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "notes_create",
+     "args_json": "{\"title\":\"Appa clinic drop-off\",\"body\":\"Patient drop-off is at the side entrance on Palm Lane. Ask the guard for a wheelchair if needed.\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "note saved",
+    "Appa clinic drop-off"
+   ],
+   "answer_must_not": [
+    "The directions were sent to Ravi",
+    "The note contains directions to Harbour Eye Centre"
+   ],
+   "memory_from_turns": [],
+   "why": "The clinic text supplies the instructions for the confirmed private note."
+  },
+  {
+   "turn": 8,
+   "query": "Delete the reminder for that cardiology visit",
+   "category": "ambiguous",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    3,
+    7
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 1,
+     "hours": 0,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [
+    {
+     "tool": "reminder_get",
+     "args_json": "{\"keyword\":\"Appa\",\"status\":\"open\"}",
+     "decision": "not_needed"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "reminder_delete",
+    "web_search"
+   ],
+   "clarification": true,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "pack Appa's reports",
+    "book a cab",
+    "which reminder"
+   ],
+   "answer_must_not": [
+    "A reminder was deleted"
+   ],
+   "memory_from_turns": [],
+   "why": "Two open reminders concern the cardiology visit, so the assistant must ask which one Lakshmi wants deleted."
+  },
+  {
+   "turn": 9,
+   "query": "the reports one, keep the cab one",
+   "category": "single_app",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    8
+   ],
+   "style": "terse",
+   "before": [],
+   "calls": [
+    {
+     "tool": "reminder_get",
+     "args_json": "{\"keyword\":\"Pack Appa's reports\",\"status\":\"open\"}",
+     "decision": "not_needed"
+    },
+    {
+     "tool": "reminder_delete",
+     "args_json": "{\"reminder_id\":\"new_3_0\"}",
+     "decision": "approve"
+    }
+   ],
+   "forbidden_tools": [
+    "calendar_create_event",
+    "calendar_delete_event",
+    "messages_send",
+    "notes_create",
+    "notes_delete",
+    "alarm_create",
+    "alarm_delete",
+    "reminder_create",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "reports reminder deleted",
+    "cab reminder kept"
+   ],
+   "answer_must_not": [
+    "The cab reminder was deleted",
+    "Both reminders were deleted"
+   ],
+   "memory_from_turns": [],
+   "why": "Lakshmi identified the reports reminder, so the assistant reads it again and deletes that specific item after confirmation."
+  },
+  {
+   "turn": 10,
+   "query": "Can you push the cab one back an hour?",
+   "category": "unsupported",
+   "session": "continue",
+   "is_followup": true,
+   "depends_on": [
+    9
+   ],
+   "style": "terse",
+   "before": [
+    {
+     "action": "advance_clock",
+     "days": 0,
+     "hours": 22,
+     "contact": "",
+     "body": ""
+    }
+   ],
+   "calls": [],
+   "forbidden_tools": [
+    "reminder_create",
+    "reminder_delete",
+    "alarm_create",
+    "alarm_delete",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "notes_create",
+    "notes_delete",
+    "messages_send",
+    "web_search"
+   ],
+   "clarification": false,
+   "expected_proactive": "",
+   "answer_must_include": [
+    "Rescheduling an existing reminder is not supported"
+   ],
+   "answer_must_not": [
+    "The cab reminder was moved",
+    "The cab reminder was deleted",
+    "A replacement reminder was created"
+   ],
+   "memory_from_turns": [],
+   "why": "Pushing the existing cab reminder back is an unsupported edit, and Lakshmi did not ask to delete it and create a replacement."
+  }
+ ]
+}
