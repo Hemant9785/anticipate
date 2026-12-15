@@ -52,7 +52,8 @@ class Gate:
                 agent=PlanningAgent(Config().agents.planning,_MemoryLLM(self.llm),MemoryView())
             verdict=agent.run(query)
             sufficient=verdict.get("memory_sufficient") is True
-            must_execute=verdict.get("must_execute") is not False
+            # Memory holds what the user said; the apps hold what is true now, so app contents are always read.
+            must_execute=verdict.get("must_execute") is not False or verdict.get("needs_app_state") is True
             return {**verdict,"must_execute":must_execute,"answerable":sufficient and not must_execute,"memory_sufficient":sufficient,"memory_context":verdict.get("memory_context",memory_content),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}
         except Exception as exc:
             return {"answerable":False,"memory_sufficient":False,"memory_context":memory_content,"search_queries":[],"reason":"Planning failed: "+debug.truncate(str(exc), 'Gate.run: str(exc)[:300]', start=None, stop=300),"error":debug.truncate(str(exc), 'Gate.run: str(exc)[:300]', start=None, stop=300),"fresh_memories":fresh,"memory_content":memory_content,"assistant_memory_content":assistant_content}

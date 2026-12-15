@@ -640,12 +640,12 @@
         "chat",
         "tools"
       ],
-      "summary": "Decides one next app request after seeing finished results.",
-      "details": "Receives time, user message, Gate hints/reason, shared compact memory, app capabilities and readable done-so-far. Returns one next request or done. At most six decisions; repetition, failures, questions, rejection and unsupported actions stop the loop. Remaining work is reported to Assistant.",
+      "summary": "Lists every requested step once; code works through them.",
+      "details": "Receives time, user message, Gate hints/reason, shared compact memory, the last assistant reply, app capabilities and done-so-far. Returns an ordered list of app steps and a replan flag. Code runs the steps, merges two entries for the same change, skips repeats and records every step that never ran. The planner is asked again only when it set replan, meaning a read decides what follows. At most three planner calls and six steps.",
       "origin": "new",
       "uses_llm": true,
-      "llm_calls": "1 chat_json per decision; at most 6 decisions, with existing JSON repair",
-      "runs": "tool path after Gate and after each finished app request",
+      "llm_calls": "1 chat_json per turn; up to 3 when the plan asks to replan, with existing JSON repair",
+      "runs": "tool path after Gate, and again after the listed steps only when replan is true",
       "prompts": [
         {
           "title": "TOOL_PLANNER system",
@@ -716,21 +716,21 @@
             "func": "ToolPlanner.run",
             "lines": "auto"
           },
-          "explains": "Exactly one next request or done=true. Registered app keys, strict read/create/edit/delete actions and nonempty request text are validated. Malformed decisions stop with an explicit error.",
+          "explains": "A plan is a list of steps plus a replan flag; an empty list means nothing to do. Registered app keys, strict read/create/edit/delete actions and nonempty request text are validated for every step. A malformed plan stops with an explicit error and keeps none of its steps.",
           "limits": [
             "Planner errors become explicit failure results; no actions run."
           ]
         },
         {
-          "title": "Decider loop and progress",
+          "title": "Step queue and completion record",
           "kind": "heuristic",
           "ref": {
             "file": "harness/agent/pipeline.py",
             "func": "AgentPipeline.run"
           },
-          "explains": "At most six decisions. Each finished request contributes readable bounded untrusted results. A repeated app/action/request stops without execution. The last exchange is already in shared memory, without separate history or last-reply inputs.",
+          "explains": "Code holds the listed steps and ticks them off. A change runs once per app and its request texts are merged; identical reads run once. At most six steps and three planner calls. A failure, question, rejection or unsupported action stops the queue, and each remaining step is recorded as not attempted for the Assistant.",
           "limits": [
-            "The round limit can leave requested work unfinished; Assistant receives an explicit result row."
+            "The planner can still list a read and leave out the change that should follow it."
           ]
         }
       ],
@@ -763,11 +763,14 @@
         },
         "output": {
           "example": {
-            "next": {
-              "app": "messages",
-              "action": "create",
-              "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
-            }
+            "steps": [
+              {
+                "app": "messages",
+                "action": "create",
+                "request": "Message Rohan asking if he can join the Goa trip on 2026-12-20"
+              }
+            ],
+            "replan": false
           },
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
         }
@@ -863,7 +866,7 @@
             "file": "harness/agent/pipeline.py",
             "func": "AgentPipeline.run"
           },
-          "explains": "Reads precede changing replans. First eight calls run; omitted count is recorded. Questions, failure, rejection, unsupported action or exhausted rounds stop the decider loop; remaining work is reported.",
+          "explains": "Reads precede changing replans. First eight calls run; omitted count is recorded. Questions, failure, rejection, unsupported action or exhausted rounds stop the remaining steps, which are recorded as not attempted.",
           "limits": [
             "At most three rounds; earlier successful changes remain if later work stops."
           ]
@@ -880,7 +883,7 @@
         }
       ],
       "limits": [
-        "Questions, errors, unsupported actions and limits stop later requests."
+        "Questions, errors, unsupported actions and limits stop later steps."
       ],
       "settings": [],
       "io": {
@@ -1501,11 +1504,11 @@
         "memory"
       ],
       "summary": "Extracts supported facts from actual tool results.",
-      "details": "Extracts supported facts once after the decider loop stops; skipped entirely when there are no result rows. Existing error fallback remains facts=[].",
+      "details": "Extracts supported facts once after the planned steps finish or stop; skipped entirely when there are no result rows. Existing error fallback remains facts=[].",
       "origin": "new",
       "uses_llm": true,
       "llm_calls": "1 chat_json; up to 2 requests after repair",
-      "runs": "after the decider loop only when result rows exist",
+      "runs": "after the planned steps only when result rows exist",
       "prompts": [
         {
           "title": "OBSERVER system",
@@ -1771,6 +1774,86 @@
         "output": {
           "example": "I sent the message to Rohan.",
           "explain": "Stage output, event or stored row as explained by the scenario; no captured live model run is claimed."
+        }
+      }
+    },
+    {
+      "id": "replycheck",
+      "label": "ReplyCheck",
+      "lane": "chat",
+      "order": 5.5,
+      "flows": [
+        "chat",
+        "tools"
+      ],
+      "summary": "Stops a reply from claiming a change that did not happen.",
+      "details": "Runs on the tool path only when no write or send succeeded. A model reads the draft reply and says whether it claims a change. If so, the reply is rewritten once; if the rewrite still claims one, a fixed sentence replaces it.",
+      "origin": "new",
+      "uses_llm": true,
+      "llm_calls": "1 chat_json; on a flagged reply 1 more chat and 1 more chat_json",
+      "runs": "tool path when nothing on the phone changed",
+      "prompts": [
+        {
+          "title": "REPLY_CHECK system",
+          "role": "system",
+          "ref": {
+            "file": "harness/agent/prompts_p2.py",
+            "name": "REPLY_CHECK"
+          },
+          "variables": [],
+          "note": ""
+        },
+        {
+          "title": "Rewrite suffix",
+          "role": "user",
+          "ref": {
+            "file": "harness/agent/pipeline.py",
+            "func": "AgentPipeline._without_false_claim",
+            "contains": "Your draft reply said a change was made"
+          },
+          "variables": [],
+          "note": ""
+        }
+      ],
+      "rules": [
+        {
+          "title": "Rewrite once, then fixed reply",
+          "kind": "heuristic",
+          "ref": {
+            "file": "harness/agent/pipeline.py",
+            "func": "AgentPipeline._without_false_claim"
+          },
+          "explains": "A flagged reply is rewritten once. A rewrite that still claims a change is replaced by NOTHING_CHANGED.",
+          "limits": [
+            "The check is a model call and can miss a claim or flag a harmless reply.",
+            "If the check itself fails, the draft reply is kept.",
+            "It does not run when any change succeeded, so a wrong claim about a second change passes."
+          ]
+        }
+      ],
+      "reads": [],
+      "writes": [],
+      "source": [
+        {
+          "file": "harness/agent/pipeline.py",
+          "symbol": "AgentPipeline._without_false_claim"
+        }
+      ],
+      "limits": [],
+      "settings": [],
+      "io": {
+        "input": {
+          "example": {
+            "reply": "I have set the reminder."
+          },
+          "explain": "Draft reply from a turn where the change was rejected."
+        },
+        "output": {
+          "example": {
+            "claimed": true,
+            "answer": "The reminder was not set, because you rejected it."
+          },
+          "explain": "Illustrative; no captured live model run is claimed."
         }
       }
     },
@@ -6556,22 +6639,22 @@
       "id": "planner--appplanner",
       "from": "planner",
       "to": "appplanner",
-      "label": "one next request",
+      "label": "listed steps",
       "flows": [
         "tools"
       ],
-      "when": "next decision",
-      "carries": "one validated app/action/request"
+      "when": "each planned step",
+      "carries": "one validated app/action/request at a time"
     },
     {
       "id": "planner--assistant-empty",
       "from": "planner",
       "to": "assistant",
-      "label": "done with no results",
+      "label": "empty plan",
       "flows": [
         "chat"
       ],
-      "when": "done in round one; Observer skipped",
+      "when": "no steps listed; Observer skipped",
       "carries": "memory and direct answer context"
     },
     {
@@ -9047,13 +9130,13 @@
       "id": "appplanner--planner",
       "from": "appplanner",
       "to": "planner",
-      "label": "finished request to done-so-far",
-      "carries": "finished request to done-so-far",
+      "label": "results for replanning",
+      "carries": "done-so-far",
       "flows": [
         "chat",
         "tools"
       ],
-      "when": "successful request; fewer than six decisions"
+      "when": "listed steps finished and replan is true"
     },
     {
       "id": "executor--planner",
@@ -9065,7 +9148,7 @@
         "chat",
         "tools"
       ],
-      "when": "next decider round"
+      "when": "when the plan asked to replan"
     },
     {
       "id": "sessions--planner",
@@ -9077,7 +9160,7 @@
         "chat",
         "tools"
       ],
-      "when": "each planning round"
+      "when": "each planner call"
     },
     {
       "id": "sessions--appplanner",
@@ -9090,6 +9173,30 @@
         "tools"
       ],
       "when": "each planning round"
+    },
+    {
+      "id": "assistant--replycheck",
+      "from": "assistant",
+      "to": "replycheck",
+      "label": "draft reply",
+      "when": "tool path and nothing changed",
+      "carries": "draft reply",
+      "flows": [
+        "chat",
+        "tools"
+      ]
+    },
+    {
+      "id": "replycheck--writer",
+      "from": "replycheck",
+      "to": "writer",
+      "label": "checked answer",
+      "when": "after the check",
+      "carries": "checked answer",
+      "flows": [
+        "chat",
+        "tools"
+      ]
     }
   ],
   "settings": [
@@ -9417,8 +9524,8 @@
       "steps": [
         {
           "node": "planner",
-          "title": "Decide the next request",
-          "what": "A model chooses one self-contained app request or done from the user request and done-so-far. At most six decisions; repeated requests stop."
+          "title": "List every step",
+          "what": "A model lists the apps and actions the request needs, in order. An empty list means nothing to do."
         },
         {
           "node": "registry",
@@ -9428,7 +9535,7 @@
         {
           "node": "appplanner",
           "title": "Plan one app with earlier results",
-          "what": "A specialist sees only permitted tools and bounded untrusted results. Read-only rounds precede changes; questions and unsupported actions stop later requests."
+          "what": "A specialist sees only permitted tools and bounded untrusted results. Read-only rounds precede changes; questions and unsupported actions stop later steps."
         },
         {
           "node": "executor",
@@ -9474,8 +9581,8 @@
         },
         {
           "node": "planner",
-          "title": "Decide again with the finished result",
-          "what": "A readable untrusted summary is passed back to the decider. Done ends the loop; failures and limits report unfinished work."
+          "title": "Plan again only if asked",
+          "what": "If the plan said a read decides what follows, the results go back once or twice for the remaining steps. Otherwise code moves to the next listed step, and records any step it never ran."
         },
         {
           "node": "observer",
@@ -9486,6 +9593,11 @@
           "node": "assistant",
           "title": "Explain what happened",
           "what": "The reply uses actual results and only claims completion when a tool reported success."
+        },
+        {
+          "node": "replycheck",
+          "title": "Check the claim",
+          "what": "When nothing changed, a reply saying otherwise is rewritten or replaced."
         }
       ],
       "scenarios": [

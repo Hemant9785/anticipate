@@ -98,12 +98,13 @@ Node I/O sides contain `explain` and `example`. Store IDs referenced by `reads` 
 
 ## Current planner contract
 
-ToolPlanner decides one next app request (`app`, `action`, `request`) or returns `{"done":true}`.
-App descriptions and supported actions come from the registry; the decider receives no tool schemas.
-After each completed request it sees readable done-so-far entries, including bounded result JSON marked
-as untrusted data. The loop allows six decisions. Repeating an executed app/action/request, a decider
-error, rejection, failure, clarification question or unsupported action stops it. Exhausting the six
-rounds records unfinished work for the Assistant.
+ToolPlanner lists every step the request needs, once: `{"steps":[{"app","action","request"}],"replan":false}`.
+An empty list means nothing to do. App descriptions and supported actions come from the registry; the
+planner receives no tool schemas. Code runs the steps in order, merges two entries for the same change,
+runs identical reads once, and records each step that never ran as not attempted. A planner error,
+rejection, failure, clarification question or unsupported action stops the queue. The planner is called
+again only when it set `replan`, meaning a read decides what follows; it then sees readable done-so-far
+entries with bounded result JSON marked as untrusted data. At most three planner calls and six steps.
 
 AppPlanner receives readable sections: Your request, Done so far, Now (app label, action and request),
 Tools you can use (schemas JSON), shared compact memory and current time. Done so far
@@ -129,8 +130,10 @@ the current last user message remains verbatim even when it exceeds that budget.
 
 Scope, registry schemas, returned IDs, injection checks and existing egress/approval checks remain
 before execution, including edited approval arguments. The Assistant receives failure and unfinished
-work rows even if no tool ran, alongside the changes actually made. Observer runs once after the loop
-only when result rows exist; a first-round done decision calls no tools and skips Observer.
+work rows even if no tool ran, alongside the changes actually made. Observer runs once after the steps
+only when result rows exist; an empty plan calls no tools and skips Observer. When no write or send
+succeeded, ReplyCheck reads the tool-path reply; a reply claiming a change is rewritten once, then
+replaced with a fixed sentence.
 
 Gate prefixes dated memory items and each fact with the saved time in the phone timezone, using
 updated_at, created_at or a saved metadata timestamp. Undated text has no invented date. The shared text ends with one-line staleness and live-app reminders.

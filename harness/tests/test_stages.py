@@ -131,3 +131,28 @@ def test_topic_monitor_general_has_no_subject_yet(topic,shown):
     TopicMonitor(llm).run("Save that answer",topic)
     assert "Current topic: "+shown+"\n" in llm.prompt
     assert "A message that only refers back to the previous answer or asks to act on it stays on the current topic." in llm.prompt
+
+
+class _Verdict:
+    def __init__(self,verdict): self.verdict=verdict
+    def run(self,query): return {"memory_context":"","search_queries":[],**self.verdict}
+
+
+@pytest.mark.parametrize("verdict,answerable",[
+    ({"memory_sufficient":True,"must_execute":False,"needs_app_state":True},False),
+    ({"memory_sufficient":True,"must_execute":False,"needs_app_state":False},True),
+    ({"memory_sufficient":True,"must_execute":False},True),
+    ({"memory_sufficient":True,"must_execute":True,"needs_app_state":False},False)])
+def test_answers_that_depend_on_phone_apps_are_never_taken_from_memory(verdict,answerable):
+    result=Gate(None,_Verdict(verdict)).run("Prepare me for the day",[],phone_clock.iso())
+    assert result["answerable"] is answerable
+    assert result["must_execute"] is (not answerable)
+
+
+def test_planner_and_gate_prompts_think_as_the_user():
+    from core.prompts import Prompts
+    from harness.agent.prompts_p2 import TOOL_PLANNER
+    assert "Think as the user would on their own phone" in TOOL_PLANNER
+    assert "reads may cover any app" in TOOL_PLANNER
+    assert "needs_app_state" in Prompts.PLANNING
+    assert "needs_app_state" in Prompts.PLANNING.split("Output format")[1]

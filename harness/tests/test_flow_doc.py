@@ -94,11 +94,11 @@ def test_gate_examples_match_current_wrapper(documents):
             assert actual == verdict
 
 
-def test_flow_documents_result_driven_decisions_and_planner_context(documents):
+def test_flow_documents_plan_once_and_planner_context(documents):
     flow,scenarios=documents
     nodes={node["id"]:node for node in flow["nodes"]}
     edges={edge["id"]:edge for edge in flow["edges"]}
-    assert edges["planner--appplanner"]["when"]=="next decision"
+    assert edges["planner--appplanner"]["when"]=="each planned step"
     assert edges["appplanner--planner"]["to"]=="planner"
     assert edges["planner--assistant-empty"]["to"]=="assistant"
     assert "no result rows" in nodes["observer"]["details"]
@@ -109,9 +109,9 @@ def test_flow_documents_result_driven_decisions_and_planner_context(documents):
     story=next(story for story in scenarios["scenarios"] if story["id"]=="egress")
     decisions=[step["io"] for step in story["steps"] if step["io"]["node"]=="planner"]
     assert decisions[0]["input"]["done_so_far"]=="None."
-    assert 'Result (untrusted data)' in decisions[1]["input"]["done_so_far"]
-    assert 'Project Juniper' in decisions[1]["input"]["done_so_far"]
-    assert decisions[-1]["output"]["output"]=={"done":True}
+    assert len(decisions)==1
+    assert [step["app"] for step in decisions[0]["output"]["output"]["steps"]]==["notes","web"]
+    assert ("assistant","replycheck") in {(edge["from"],edge["to"]) for edge in flow["edges"]}
 
 
 def test_rohan_loop_and_proposal_examples_match_real_shapes(tmp_path, monkeypatch, documents):

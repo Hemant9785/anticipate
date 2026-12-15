@@ -65,7 +65,7 @@ Registry tools declare `data_class` and `egress`. Phone-app results are private 
 
 Literal queries of at least five tokens with >=60% overlap against private output text also require confirmation. This conservative token heuristic catches copied text; it does not detect every paraphrase. Idle cannot request confirmation: private-sourced candidates are dropped with traced reasons, using the same overlap test against private/notes-tagged memory facts and knowledge. The executor repeats the check on every SearchPlanner query immediately before calling the web tool.
 
-Harness-owned ToolPlanner, Observer, ReplyClassifier, and LoopIntent prompts keep instructions and explicit JSON contracts in `harness/agent/prompts_p2.py` as system messages; runtime data is supplied separately as user JSON. Original prompt constants remain unchanged. Ollama honors per-call `temperature` and `max_tokens` as `options.temperature` and `options.num_predict`, including retries, and otherwise uses global settings.
+Harness-owned ToolPlanner, AppPlanner, Observer, ReplyCheck, ReplyClassifier, and LoopIntent prompts keep instructions and explicit JSON contracts in `harness/agent/prompts_p2.py` as system messages; runtime data is supplied separately as user JSON. Original prompt constants remain unchanged. Ollama honors per-call `temperature` and `max_tokens` as `options.temperature` and `options.num_predict`, including retries, and otherwise uses global settings.
 
 ### Phase 2 controls and endpoints
 
