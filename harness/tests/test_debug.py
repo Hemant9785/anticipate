@@ -56,11 +56,10 @@ def make_pipeline(tmp_path, monkeypatch, enabled=True):
     transport = Transport([
         {"is_same_topic":True,"new_topic":"Errands"},
         {"memory_sufficient":False,"must_execute":True,"reason":"Read the note, then make a reminder","search_queries":[]},
-        {"next":{"app":"notes","action":"read","request":"Read the note"}},
+        {"steps":[{"app":"notes","action":"read","request":"Read the note"},
+                  {"app":"reminders","action":"create","request":"Remind me to call Mom at 18:00 on 2026-12-10"}]},
         {"calls":[{"tool":"notes_get","args":{}}],"question":""},
-        {"next":{"app":"reminders","action":"create","request":"Remind me to call Mom at 18:00 on 2026-12-10"}},
         {"calls":[{"tool":"reminder_create","args":{"text":"Call Mom","due_datetime":"2026-12-10T18:00"}}],"question":""},
-        {"done":True},
         {"facts":[]},
         "Added your reminder.",
         {"profile_updates":{},"extracted_facts":[]},
@@ -92,7 +91,7 @@ def test_recording_does_not_change_tool_turn(tmp_path, monkeypatch, isolated_deb
     assert events[-1]["debug_run_id"] == recorded["id"]
     assert recorded["kind"] == "chat" and recorded["status"] == "complete"
     calls = [c for s in recorded["steps"] for c in s["calls"]]
-    assert len(calls) == len(transport.payloads) == 10
+    assert len(calls) == len(transport.payloads) == 8
     assert [c["messages"] for c in calls] == [p["messages"] for p in transport.payloads]
     assert all(c["thinking"] == "private reasoning" for c in calls)
     assert not any(s["name"] == "unattributed" and s["calls"] for s in recorded["steps"])
@@ -118,7 +117,7 @@ def test_recorder_failure_is_swallowed(tmp_path, monkeypatch, isolated_debug_rec
     def broken(*args, **kwargs): raise OSError("disk unavailable")
     monkeypatch.setattr(isolated_debug_recorder, method, broken)
     result = asyncio.run(pipe.run("Remind me", request_confirmation=confirm))
-    assert result["answer"] == "Added your reminder." and len(transport.payloads) == 10
+    assert result["answer"] == "Added your reminder." and len(transport.payloads) == 8
     assert caplog.text.count("Debug recording failed; execution continues") == 1
 
 
@@ -251,8 +250,9 @@ def test_server_chat_includes_session_and_post_reply_suggester(server, tmp_path,
     monkeypatch.setattr(server, "get_suggest_service", lambda:service)
     monkeypatch.setattr(server, "ollama_status", lambda:{"reachable":True,"model_available":True})
     # A read-only tool turn avoids having to answer a card through another request.
-    transport.replies[2] = {"next":{"app":"notes","action":"read","request":"Read my notes"}}
-    del transport.replies[4:6]  # The second app request is absent in this turn.
+    transport.replies[2] = {"steps":[{"app":"notes","action":"read","request":"Read my notes"}]}
+    del transport.replies[4]  # The second app request is absent in this turn.
+    transport.replies.insert(transport.replies.index("Added your reminder.")+1, {"claims_change":False})  # Nothing changed.
     async def scenario():
         response = await server.chat({"message":"Read my notes", "session_id":"debug"})
         return [json.loads(p.removeprefix("data: ")) async for p in response.body_iterator]

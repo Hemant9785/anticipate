@@ -85,17 +85,20 @@ class ToolPlanner:
             debug.handoff("store:session", "last_assistant_reply", debug.current_step.get(), json.dumps(last_reply,ensure_ascii=False)[1:-1])
             result=self.llm.chat_json([{"role":"system","content":TOOL_PLANNER},{"role":"user","content":prompt}])
             if not isinstance(result,dict): raise ValueError("Decision must be an object")
-            # Small models say "finished" as {} or {"next":null}; anything else must be exact.
-            if set(result)<={"done","next"} and result.get("next") is None and result.get("done",True) is True:
-                return {"done":True}
-            if set(result)!={"next"} or not isinstance(result["next"],dict):
-                raise ValueError("Decision requires exactly one next request or done=true")
-            item=result["next"]
+            # Small models say "nothing to do" as {} or {"done":true}; anything else must be exact.
+            if set(result)<={"done"} and result.get("done",True) is True:
+                return {"steps":[],"replan":False}
+            if not set(result)<={"steps","replan"} or not isinstance(result.get("steps"),list):
+                raise ValueError("Plan requires a steps list")
             apps={app["key"] for app in app_catalog()}
-            if not isinstance(item.get("app"),str) or item["app"] not in apps: raise ValueError("Unknown app")
-            if not isinstance(item.get("action"),str) or item["action"] not in ACTIONS: raise ValueError("Unknown action")
-            if not isinstance(item.get("request"),str) or not item["request"].strip(): raise ValueError("Request text is required")
-            return {"next":{key:item[key] for key in ("app","action","request")}}
+            steps=[]
+            for item in result["steps"]:
+                if not isinstance(item,dict): raise ValueError("Each step must be an object")
+                if not isinstance(item.get("app"),str) or item["app"] not in apps: raise ValueError("Unknown app")
+                if not isinstance(item.get("action"),str) or item["action"] not in ACTIONS: raise ValueError("Unknown action")
+                if not isinstance(item.get("request"),str) or not item["request"].strip(): raise ValueError("Request text is required")
+                steps.append({key:item[key] for key in ("app","action","request")})
+            return {"steps":steps,"replan":result.get("replan") is True}
         except Exception as exc:
             return {"error":"Invalid app request plan: "+str(exc)}
 

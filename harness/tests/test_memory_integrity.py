@@ -295,8 +295,8 @@ def test_assistant_profile_slot_and_unchanged_llm_calls(tmp_path, monkeypatch, p
             self.calls += 1
             if messages[0]["role"] == "system" and "planning assistant" in messages[0]["content"]:
                 return {"memory_sufficient": path == "sufficient", "must_execute": path != "sufficient"}
-            if "Decide the single next step" in messages[0]["content"]:
-                return {"next":{"app":"notes","action":"read","request":"Read the notes"}} if path=="tool_plan" and json.loads(messages[-1]["content"])["done_so_far"]=="None." else {"done":True}
+            if "List, in the order they must run" in messages[0]["content"]:
+                return {"steps":[{"app":"notes","action":"read","request":"Read the notes"}] if path=="tool_plan" else []}
             if "Plan calls for this app" in messages[0]["content"]:
                 return {"calls":[{"tool":"notes_get","args":{}}],"question":""}
             return {}

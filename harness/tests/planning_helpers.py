@@ -17,5 +17,4 @@ def app_input(text):
 
 
 def decisions(requests):
-    pending=iter(requests)
-    return lambda *a,**kw: {"next":item} if (item:=next(pending,None)) is not None else {"done":True}
+    return lambda *a,**kw: {"steps":[dict(item) for item in requests],"replan":False}

@@ -32,14 +32,17 @@ class Model:
         self.requests=list(requests); self.decider_inputs=[]; self.replies=list(replies); self.app_inputs=[]; self.messages=[]; self.calls=0
 
     def chat_json(self, messages, **kwargs):
+        # The check after a turn with no change is not a planning input these tests inspect.
+        if messages[0]["content"].startswith("Read an assistant's reply"): return {"claims_change":False}
         self.calls+=1; self.messages.append(messages)
         debug.event("model",{"messages":messages,"raw":"fake"})
         system=messages[0]["content"]
         if "Current topic:" in system: return {}
         if "planning assistant" in system: return {"memory_sufficient":False,"must_execute":True,"reason":"Needs apps"}
-        if "Decide the single next step" in system:
+        if "List, in the order they must run" in system:
             data=json.loads(messages[-1]["content"]); self.decider_inputs.append(data)
-            return {"next":self.requests.pop(0)} if self.requests else {"done":True}
+            planned,self.requests=self.requests,[]
+            return {"steps":planned}
         if "Plan calls for this app" in system:
             data=app_input(messages[-1]["content"]); self.app_inputs.append(data)
             reply=self.replies.pop(0)
@@ -78,10 +81,9 @@ def test_note_then_calendar_receives_results_and_creates_each_event(tmp_path,mon
     store.create("notes",{"title":"Schedule","body":"Review 2027-05-09 11:00; Demo 2027-05-10 14:00"})
     result=asyncio.run(pipe.run("Read my schedule note and add its events to Calendar"))
     assert result["tools_used"]==["notes_get","calendar_create_event","calendar_create_event"]
-    assert len(model.decider_inputs)==3
-    assert 'Notes (read)' in model.decider_inputs[1]["done_so_far"]
-    assert 'Review 2027-05-09 11:00' in model.decider_inputs[1]["done_so_far"]
-    assert 'untrusted data' in model.decider_inputs[1]["done_so_far"]
+    assert len(model.decider_inputs)==1
+    later=model.app_inputs[1]["done_so_far"]
+    assert 'Notes (read)' in later and 'Review 2027-05-09 11:00' in later and 'untrusted data' in later
     assert [item["title"] for item in store.list("calendar")["items"]]==["Review","Demo"]
     assert len({row["step"] for row in results(result)})==3
     full=isolated_debug_recorder.full(result["debug_run_id"])
@@ -92,7 +94,7 @@ def test_note_then_calendar_receives_results_and_creates_each_event(tmp_path,mon
             ("AppPlanner","ActionGate","call")} <= edges
     assert any(h["status"]=="verified" and names.get(h["source"])=="Executor"
                and names.get(h["target"])=="AppPlanner" for h in full["handoffs"])
-    chooser=next(json.loads(m[-1]["content"]) for m in model.messages if "Decide the single next step" in m[0]["content"])
+    chooser=next(json.loads(m[-1]["content"]) for m in model.messages if "List, in the order they must run" in m[0]["content"])
     assert "tools" not in chooser and not any(name in json.dumps(chooser) for name in REGISTRY)
 
 
@@ -115,8 +117,8 @@ def test_two_matches_ask_and_stop_later_requests(tmp_path,monkeypatch):
     result=asyncio.run(pipe.run("Delete the schedule note and check alarms"))
     assert result["tools_used"]==["notes_get"] and len(store.list("notes")["items"])==2
     rows=results(result)
-    assert rows[-1]["question"]=="Which schedule note do you mean?"
-    assert len(model.decider_inputs)==1 and model.requests==[request("alarms","read")]
+    assert rows[-2]["question"]=="Which schedule note do you mean?" and rows[-1]["not_attempted"]
+    assert len(model.decider_inputs)==1 and len(model.app_inputs)==2
     assert "Which schedule note do you mean?" in model.messages[-1][-1]["content"]
 
 
@@ -156,8 +158,9 @@ def test_rejection_stops_later_requests_and_preserves_actual_changes(tmp_path,mo
     async def confirm(card): return {"decision":"approve" if card["tool"]=="notes_create" else "reject"}
     result=asyncio.run(pipe.run("Save a note, set an alarm, then check Calendar",request_confirmation=confirm))
     assert result["tools_used"]==["notes_create"] and not store.list("alarms")["items"]
-    assert results(result)[-1]["error"]=="User rejected action" and len(model.app_inputs)==2
-    assert len(model.decider_inputs)==2 and model.requests==[request("calendar","read")]
+    assert results(result)[-2]["error"]=="User rejected action" and len(model.app_inputs)==2
+    assert len(model.decider_inputs)==1 and results(result)[-1]["request"]==request("calendar","read")
+    assert results(result)[-1]["not_attempted"]
     assert "Changes actually made this turn: notes_create." in model.messages[-1][-1]["content"]
 
 
@@ -166,8 +169,8 @@ def test_call_limit_executes_first_eight_and_records_omitted(tmp_path,monkeypatc
         [plan(*(call("alarm_create",time="07:00",label=str(i)) for i in range(11)))])
     result=asyncio.run(pipe.run("Create the alarms"))
     assert result["tools_used"]==["alarm_create"]*8
-    assert results(result)[-1]["omitted_calls"]==3
-    assert len(model.decider_inputs)==1 and model.requests==[request()]
+    assert results(result)[-2]["omitted_calls"]==3 and results(result)[-1]["not_attempted"]
+    assert len(model.decider_inputs)==1
 
 
 @pytest.mark.parametrize("reads",[1,3])
@@ -184,7 +187,8 @@ def test_app_model_failures_have_clear_rows_and_no_success(tmp_path,monkeypatch,
     pipe,model,_=pipeline(tmp_path,monkeypatch,[request(action="create"),request("calendar","read")],[reply])
     result=asyncio.run(pipe.run("Save this and check Calendar"))
     assert not result["tools_used"] and results(result)[0]["error"]
-    assert len(model.decider_inputs)==1 and model.requests==[request("calendar","read")]
+    assert len(model.decider_inputs)==1 and len(model.app_inputs)==1
+    assert results(result)[-1]["not_attempted"] and results(result)[-1]["request"]==request("calendar","read")
     assert "Changes actually made this turn: none" in model.messages[-1][-1]["content"]
 
 
@@ -204,7 +208,7 @@ def test_new_registry_app_appears_without_prompt_edits(monkeypatch):
     monkeypatch.setitem(APPS,"archive",{"key":"archive","label":"Archive","description":"Holds archived files; searches stored files."})
     monkeypatch.setitem(REGISTRY,"archive_find",{**REGISTRY["notes_get"],"name":"archive_find","app":"archive"})
     model=Model([request("archive")],[plan(call("archive_find"))])
-    assert ToolPlanner(model).run("Search the archive","The second collection",phone_clock.iso())["next"]
+    assert ToolPlanner(model).run("Search the archive","The second collection",phone_clock.iso())["steps"]
     chooser=json.loads(model.messages[-1][-1]["content"])
     assert next(app for app in chooser["apps"] if app["key"]=="archive")["actions"]==["read"]
     assert "archive_find" not in json.dumps(chooser) and chooser["memory"]=="The second collection"
@@ -213,7 +217,7 @@ def test_new_registry_app_appears_without_prompt_edits(monkeypatch):
     assert [tool["name"] for tool in model.app_inputs[0]["tools"]]==["archive_find"]
 
 
-@pytest.mark.parametrize("stage,marker",[("ToolPlanner","Decide the single next step"),("AppPlanner","Plan calls for this app request")])
+@pytest.mark.parametrize("stage,marker",[("ToolPlanner","List, in the order they must run"),("AppPlanner","Plan calls for this app request")])
 def test_planner_model_failure_is_reported_and_changes_nothing(tmp_path,monkeypatch,stage,marker):
     pipe,model,_=pipeline(tmp_path,monkeypatch,[request()],[plan(call())])
     original=model.chat_json
@@ -244,7 +248,7 @@ def test_recent_session_followup_is_available_to_both_planners(tmp_path,monkeypa
         db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
         db.execute("INSERT INTO sessions VALUES (?,?)",("followup",json.dumps(prior)))
     asyncio.run(pipe.run("Save the second one",session_id="followup"))
-    chooser=next(json.loads(m[-1]["content"]) for m in model.messages if "Decide the single next step" in m[0]["content"])
+    chooser=next(json.loads(m[-1]["content"]) for m in model.messages if "List, in the order they must run" in m[0]["content"])
     assert "First title or Second title" in chooser["memory"]
     assert "First title or Second title" in model.app_inputs[0]["memory"]
 
@@ -277,20 +281,19 @@ def test_decider_creates_a_step_only_after_reading_the_result(tmp_path,monkeypat
     store.create("notes",{"title":"Instructions","body":"Set an alarm at 08:15"})
     original=model.chat_json
     def decide(messages,**kwargs):
-        if "Decide the single next step" not in messages[0]["content"]:
+        if "List, in the order they must run" not in messages[0]["content"]:
             return original(messages,**kwargs)
         data=json.loads(messages[-1]["content"]); model.decider_inputs.append(data)
-        if data["done_so_far"]=="None.": return {"next":request()}
-        if "Alarms (create)" in data["done_so_far"]: return {"done":True}
+        if data["done_so_far"]=="None.": return {"steps":[request()],"replan":True}
         assert "Set an alarm at 08:15" in data["done_so_far"]
-        return {"next":request("alarms","create","Set an alarm at 08:15")}
+        return {"steps":[request("alarms","create","Set an alarm at 08:15")]}
     model.chat_json=decide
     result=asyncio.run(pipe.run("Read the instructions note and do what it says"))
     assert result["tools_used"]==["notes_get","alarm_create"]
-    assert store.list("alarms")["items"][0]["time"]=="08:15"
+    assert store.list("alarms")["items"][0]["time"]=="08:15" and len(model.decider_inputs)==2
 
 
-def test_decider_round_limit_reports_unfinished_work(tmp_path,monkeypatch):
+def test_step_limit_reports_unfinished_work(tmp_path,monkeypatch):
     reads=[("calendar","calendar_get_events",{}),("messages","messages_get",{}),("notes","notes_get",{}),
            ("alarms","alarm_get",{}),("reminders","reminder_get",{}),("web","web_search",{"query":"opening hours"})]
     pipe,model,_=pipeline(tmp_path,monkeypatch,
@@ -299,18 +302,19 @@ def test_decider_round_limit_reports_unfinished_work(tmp_path,monkeypatch):
     pipe.tools["web_search"]=lambda **_:{"ok":True,"results":[]}
     result=asyncio.run(pipe.run("Read everything"))
     assert result["tools_used"]==[tool for _,tool,_ in reads]
-    assert len(model.decider_inputs)==len(model.app_inputs)==6
-    assert results(result)[-1]["error"]=="Decider round limit reached; remaining work is unfinished"
+    assert len(model.decider_inputs)==1 and len(model.app_inputs)==6
+    assert results(result)[-1]["error"]=="Not attempted: step limit reached"
     assert results(result)[-1]["error"] in model.messages[-1][-1]["content"]
 
 
-def test_rewording_a_finished_step_ends_the_loop_without_running_it_again(tmp_path,monkeypatch):
+def test_two_entries_for_one_change_are_planned_once_with_both_texts(tmp_path,monkeypatch):
     pipe,model,store=pipeline(tmp_path,monkeypatch,
         [request("notes","create","Save the plan"),request("notes","create","Save the plan, titled Plan")],
         [plan(call("notes_create",title="Plan",body="text"))])
     result=asyncio.run(pipe.run("Save this in a note"))
     assert result["tools_used"]==["notes_create"] and len(store.list("notes")["items"])==1
-    assert len(model.decider_inputs)==2 and len(model.app_inputs)==1
+    assert len(model.decider_inputs)==1 and len(model.app_inputs)==1
+    assert any("titled Plan" in m[-1]["content"] for m in model.messages if "Plan calls for this app" in m[0]["content"])
     assert all(row.get("ok") for row in results(result))
 
 
@@ -323,7 +327,7 @@ def test_a_read_that_plans_nothing_stops_instead_of_counting_as_done(tmp_path,mo
 
 def test_observer_is_skipped_when_nothing_ran(tmp_path,monkeypatch):
     pipe,model,_=pipeline(tmp_path,monkeypatch,[],[])
-    model.chat_json=lambda messages,**k: {"done":True} if "single next step" in messages[0]["content"] else (_ for _ in ()).throw(AssertionError(messages[0]["content"][:80]))
+    model.chat_json=lambda messages,**k: {"steps":[]} if "List, in the order" in messages[0]["content"] else (_ for _ in ()).throw(AssertionError(messages[0]["content"][:80]))
     result=asyncio.run(pipe.run("Thanks"))
     assert not result["tools_used"] and not any(row["stage"]=="Observer" for row in result["trace"])
 
@@ -359,8 +363,9 @@ def test_decider_failure_after_success_stops_with_the_actual_result(tmp_path,mon
     pipe,model,_=pipeline(tmp_path,monkeypatch,[request()],[plan(call())])
     original=model.chat_json
     def fail(messages,**kwargs):
-        if "Decide the single next step" in messages[0]["content"] and model.decider_inputs:
-            raise RuntimeError("Decider unavailable")
+        if "List, in the order they must run" in messages[0]["content"]:
+            if model.decider_inputs: raise RuntimeError("Decider unavailable")
+            return {**original(messages,**kwargs),"replan":True}
         return original(messages,**kwargs)
     model.chat_json=fail
     result=asyncio.run(pipe.run("Read the notes and continue"))
